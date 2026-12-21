@@ -667,42 +667,87 @@ def _search_for_key_ci(obj, target_keys_lower, max_depth=25):
 def extract_matchweek(match_json):
     """
     Matchweek/round number for the dashboard's Fixtures tab matchweek
-    filter. CONFIRMED against a real live match_json dump
-    (fotmob_raw_5795368.json): general.matchRound = 1 (an int). Falls back
-    to general.leagueRoundName (also present in that same real sample, also
-    '1' there, but for cup competitions this is sometimes a name like
-    'Round 3' instead of a bare number, which is why it's kept as a
-    separate fallback rather than assumed identical). Returns None (never
-    raises) if neither is present, rather than blocking the match from
-    saving - older/other competitions may not carry either field.
+    filter. Tries multiple locations because FotMob's JSON structure has
+    shifted over time:
+
+    1. general.matchRound (older shape, confirmed fotmob_raw_5795368.json)
+    2. general.leagueRoundName (same era, cup fallback - sometimes a name
+       like 'Round 3' instead of a bare number)
+    3. matchFacts.infoBox.Tournament.round (new shape as of ~Dec 2026,
+       confirmed fotmob_raw_5795566.json - 'general' section removed)
+    4. matchFacts.infoBox.Tournament.roundName (same new shape, fallback)
+
+    Returns None (never raises) if none are present, rather than blocking
+    the match from saving.
     """
-    general = match_json.get('general') if isinstance(match_json, dict) else None
-    if not isinstance(general, dict):
+    if not isinstance(match_json, dict):
         return None
-    matchweek = general.get('matchRound')
-    if matchweek is not None:
-        return matchweek
-    round_name = general.get('leagueRoundName')
-    if round_name is not None and str(round_name).strip():
-        return round_name
+
+    # Legacy path: general.matchRound / general.leagueRoundName
+    general = match_json.get('general')
+    if isinstance(general, dict):
+        matchweek = general.get('matchRound')
+        if matchweek is not None:
+            return matchweek
+        round_name = general.get('leagueRoundName')
+        if round_name is not None and str(round_name).strip():
+            return round_name
+
+    # New path (Dec 2026+): matchFacts.infoBox.Tournament.round
+    info_box = None
+    match_facts = match_json.get('matchFacts')
+    if isinstance(match_facts, dict):
+        info_box = match_facts.get('infoBox')
+    if not isinstance(info_box, dict):
+        info_box = _search_for_key(match_json, {'infoBox'})
+    if isinstance(info_box, dict):
+        tournament = info_box.get('Tournament')
+        if isinstance(tournament, dict):
+            rnd = tournament.get('round')
+            if rnd is not None and str(rnd).strip():
+                # Convert to int if it's a pure number string (e.g. "16")
+                val = str(rnd).strip()
+                try:
+                    return int(val)
+                except ValueError:
+                    return val
+            round_name = tournament.get('roundName')
+            if round_name is not None and str(round_name).strip():
+                val = str(round_name).strip()
+                try:
+                    return int(val)
+                except ValueError:
+                    return val
+
     return None
 
 
 def extract_league_name(match_json):
     """
-    FotMob's own league/competition name (general.leagueName - e.g.
-    'Premier League', confirmed against fotmob_raw_5795368.json) - kept
-    around as a fallback/reference only. The dashboard's League filter
-    actually reads matches.competition, which is the user's own free-text
-    "Competition" field from combined_streamlit_app.py's save form (defaults
-    to 'Premier League' but is user-editable for other leagues), not this
-    value - so this isn't currently wired into any save path.
+    FotMob's own league/competition name - kept around as a fallback/
+    reference only. The dashboard's League filter actually reads
+    matches.competition (user's own free-text "Competition" field), not
+    this value. Tries general.leagueName (older shape) then
+    matchFacts.infoBox.Tournament.leagueName (new shape, Dec 2026+).
     """
-    general = match_json.get('general') if isinstance(match_json, dict) else None
+    if not isinstance(match_json, dict):
+        return None
+    general = match_json.get('general')
     if isinstance(general, dict):
         name = general.get('leagueName')
         if name and str(name).strip():
             return name
+    # New path: matchFacts.infoBox.Tournament.leagueName
+    info_box = None
+    match_facts = match_json.get('matchFacts')
+    if isinstance(match_facts, dict):
+        info_box = match_facts.get('infoBox')
+    if isinstance(info_box, dict):
+        tournament = info_box.get('Tournament')
+        if isinstance(tournament, dict):
+            name = tournament.get('leagueName')
+            if name and str(name).strip():
+                return name
     return None
 
 
@@ -758,33 +803,54 @@ def extract_referee(match_json):
 
 def _extract_kickoff_utc(match_json):
     """
-    Kickoff date/time as a timezone-aware UTC datetime, or None. Read from
-    general.matchTimeUTCDate - confirmed real shape (from the same live
-    match_json sample that fixed extract_referee() above): an ISO 8601
-    string with milliseconds, e.g. '2026-08-22T16:30:00.000Z'. Falls back
-    to parsing general.matchTimeUTC's human-readable form ('Sat, Aug 22,
-    2026, 16:30 UTC') if the ISO field isn't present for some reason.
+    Kickoff date/time as a timezone-aware UTC datetime, or None. Tries
+    multiple locations because FotMob's JSON structure has shifted:
+
+    1. general.matchTimeUTCDate (older shape, ISO 8601 with ms, e.g.
+       '2026-08-22T16:30:00.000Z' - confirmed fotmob_raw_5795368.json)
+    2. general.matchTimeUTC (same era, human-readable fallback e.g.
+       'Sat, Aug 22, 2026, 16:30 UTC')
+    3. matchFacts.infoBox["Match Date"].utcTime (new shape as of ~Dec
+       2026, confirmed fotmob_raw_5795566.json - same ISO 8601 format)
     """
-    general = match_json.get('general') if isinstance(match_json, dict) else None
-    if not isinstance(general, dict):
+    def _try_parse_iso(s):
+        if isinstance(s, str) and s.strip():
+            try:
+                return datetime.fromisoformat(s.strip().replace('Z', '+00:00'))
+            except ValueError:
+                pass
         return None
 
-    iso_str = general.get('matchTimeUTCDate')
-    if isinstance(iso_str, str) and iso_str.strip():
-        try:
-            # datetime.fromisoformat() doesn't accept a trailing 'Z' before
-            # Python 3.11 - normalize to an explicit +00:00 offset first.
-            return datetime.fromisoformat(iso_str.strip().replace('Z', '+00:00'))
-        except ValueError:
-            pass
+    if not isinstance(match_json, dict):
+        return None
 
-    human_str = general.get('matchTimeUTC')
-    if isinstance(human_str, str) and human_str.strip():
-        try:
-            dt = datetime.strptime(human_str.strip(), '%a, %b %d, %Y, %H:%M UTC')
-            return dt.replace(tzinfo=timezone.utc)
-        except ValueError:
-            pass
+    # Legacy path: general.matchTimeUTCDate / general.matchTimeUTC
+    general = match_json.get('general')
+    if isinstance(general, dict):
+        result = _try_parse_iso(general.get('matchTimeUTCDate'))
+        if result:
+            return result
+        human_str = general.get('matchTimeUTC')
+        if isinstance(human_str, str) and human_str.strip():
+            try:
+                dt = datetime.strptime(human_str.strip(), '%a, %b %d, %Y, %H:%M UTC')
+                return dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+
+    # New path (Dec 2026+): matchFacts.infoBox["Match Date"].utcTime
+    info_box = None
+    match_facts = match_json.get('matchFacts')
+    if isinstance(match_facts, dict):
+        info_box = match_facts.get('infoBox')
+    if not isinstance(info_box, dict):
+        info_box = _search_for_key(match_json, {'infoBox'})
+    if isinstance(info_box, dict):
+        match_date_obj = info_box.get('Match Date')
+        if isinstance(match_date_obj, dict):
+            result = _try_parse_iso(match_date_obj.get('utcTime'))
+            if result:
+                return result
 
     return None
 
@@ -1021,33 +1087,56 @@ def _fotmob_published_xg(stat_groups):
 
 def extract_final_score(match_json, home_name, away_name):
     """
-    FotMob's own final score (header.teams[].score, matched to
-    general.homeTeam/awayTeam by team id) - the authoritative goal count
-    for this match, independent of the shot map. Used by compute_totals()
-    to override its otherwise shot-map-derived 'Goals' column, which can
-    UNDERCOUNT a real match: an own goal doesn't appear as an
-    Outcome == 'Goal' shot on the scoring team's own shot list (it wasn't
-    their shot), and a match scraped before full-time would only reflect
-    however many goals had happened by then - either way, the shot map can
-    fall short of the real final score. Confirmed against a real match's
-    raw JSON: header.teams == [{'name': 'Hull City', 'id': 8667, 'score':
-    2, ...}, {'name': 'Manchester United', 'id': 10260, 'score': 0, ...}],
-    matching header.status.scoreStr == '2 - 0' exactly.
+    FotMob's own final score - the authoritative goal count for this match,
+    independent of the shot map. Used by compute_totals() to override its
+    otherwise shot-map-derived 'Goals' column.
 
-    Returns (home_goals, away_goals), or (None, None) if header.teams isn't
-    present/matchable (an older/incomplete scrape, say) - compute_totals()
-    falls back to the shot-map count in that case.
+    Tries multiple locations because FotMob's JSON structure has shifted:
+    1. header.teams[].score matched by id via general.homeTeam/awayTeam
+       (older shape, confirmed fotmob_raw_5795368.json)
+    2. matchFacts.events.events[] - walk all Goal events and take the last
+       newScore array [home, away] (new shape as of ~Dec 2026, confirmed
+       fotmob_raw_5795566.json where header/general are gone)
+
+    Returns (home_goals, away_goals), or (None, None) if neither source
+    is available - compute_totals() falls back to the shot-map count.
     """
-    header = match_json.get('header') if isinstance(match_json, dict) else None
-    teams = header.get('teams') if isinstance(header, dict) else None
-    if not isinstance(teams, list):
+    if not isinstance(match_json, dict):
         return None, None
-    general = match_json.get('general') if isinstance(match_json, dict) else None
-    general = general or {}
-    home_id = (general.get('homeTeam') or {}).get('id')
-    away_id = (general.get('awayTeam') or {}).get('id')
-    scores_by_id = {t.get('id'): t.get('score') for t in teams if isinstance(t, dict)}
-    return scores_by_id.get(home_id), scores_by_id.get(away_id)
+
+    # Legacy path: header.teams matched by general.homeTeam/awayTeam ids
+    header = match_json.get('header')
+    teams = header.get('teams') if isinstance(header, dict) else None
+    if isinstance(teams, list):
+        general = match_json.get('general') or {}
+        home_id = (general.get('homeTeam') or {}).get('id')
+        away_id = (general.get('awayTeam') or {}).get('id')
+        scores_by_id = {t.get('id'): t.get('score') for t in teams if isinstance(t, dict)}
+        home_score = scores_by_id.get(home_id)
+        away_score = scores_by_id.get(away_id)
+        if home_score is not None and away_score is not None:
+            return home_score, away_score
+
+    # New path: last Goal event's newScore = [home_goals, away_goals]
+    events_obj = None
+    mf = match_json.get('matchFacts')
+    if isinstance(mf, dict):
+        events_obj = mf.get('events')
+    if not isinstance(events_obj, dict):
+        events_obj = _search_for_key(match_json, {'events'})
+    if isinstance(events_obj, dict):
+        event_list = events_obj.get('events')
+        if isinstance(event_list, list):
+            last_score = None
+            for ev in event_list:
+                if isinstance(ev, dict) and ev.get('type') == 'Goal':
+                    ns = ev.get('newScore')
+                    if isinstance(ns, list) and len(ns) >= 2:
+                        last_score = ns
+            if last_score is not None:
+                return int(last_score[0]), int(last_score[1])
+
+    return None, None
 
 
 def compute_totals(match_json, shots_df, home_name, away_name):
