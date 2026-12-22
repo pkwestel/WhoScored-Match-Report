@@ -4784,7 +4784,26 @@ def fetch_team_match_log_shots(db: DB, team, season, competition=None,
     for c in ("Shots", "Goals"):
         result[c] = result[c].fillna(0).astype(int)
     result["Total xG"] = result["Total xG"].fillna(0.0).round(2)
-    return result[["Date", "Opponent", "H/A", "Shots", "Goals", "Total xG"]].reset_index(drop=True)
+
+    # Pull possession % for the team from team_match_stats
+    poss_map = {}  # match_id -> possession value
+    cur = db.execute(
+        "SELECT match_id, team, extra_json FROM team_match_stats"
+    )
+    for mid, tms_team, extra_json in cur.fetchall():
+        mid_str = str(mid)
+        if mid_str not in ctx_ids:
+            continue
+        if tms_team != team:
+            continue
+        extra = json.loads(extra_json) if extra_json else {}
+        totals = _team_match_totals(extra)
+        poss = totals.get("Ball possession")
+        if poss is not None:
+            poss_map[mid_str] = poss
+    result["Poss%"] = result["match_id"].map(poss_map)
+
+    return result[["Date", "Opponent", "H/A", "Poss%", "Shots", "Goals", "Total xG"]].reset_index(drop=True)
 
 
 def fetch_team_match_log_passing(db: DB, team, season, competition=None,
