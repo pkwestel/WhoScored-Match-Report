@@ -387,11 +387,17 @@ if matches:
                                 f"Saving {si + 1}/{len(successful)}: "
                                 f"{report['ws_home_name']} vs {report['ws_away_name']} ✓")
                         except Exception as save_err:
-                            save_status.error(
-                                f"Failed to save {report['ws_home_name']} vs "
+                            # st.error (not the save_status placeholder) so it
+                            # isn't overwritten by the next match's status line.
+                            st.error(
+                                f"NOT SAVED - {report['ws_home_name']} vs "
                                 f"{report['ws_away_name']}: {save_err}")
                         save_progress.progress((si + 1) / len(successful))
-                    st.success(f"Auto-save complete: {n_saved}/{len(successful)} matches saved.")
+                    if n_saved == len(successful):
+                        st.success(f"Auto-save complete: {n_saved}/{len(successful)} matches saved.")
+                    else:
+                        st.warning(f"Auto-save finished with problems: only {n_saved}/"
+                                   f"{len(successful)} matches saved - see the errors above.")
 
 # ---------------------------------------------------------------------------
 # Step 4 + 5: review results, then save to database

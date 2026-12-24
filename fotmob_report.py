@@ -490,7 +490,7 @@ def _extract_via_network_logs(driver, match_id):
             continue
         # Skip Cloudflare Turnstile challenge responses - these are bot
         # blocks, not real match data.
-        if isinstance(data, dict) and data.get('code', '').upper().startswith('TURNSTILE'):
+        if isinstance(data, dict) and str(data.get('code', '')).upper().startswith('TURNSTILE'):
             print(f"  {resp_url}: Cloudflare Turnstile block (not match data) - skipping")
             continue
         found_id = _search_for_key(data, {'matchId'})
@@ -659,18 +659,39 @@ def scrape_match(url: str, out_dir: str = '.'):
             "DEBUGGING NOTE in this file's module docstring."
         )
 
-    if not _matches_target_id(match_json, match_id):
-        print(f"WARNING: final match_json's own matchId doesn't match the target ({match_id}) - "
-              "this report is very likely describing the WRONG match. See the fetch debug output "
-              "above for why the explicit-matchId fetch didn't take over.")
-
+    # Always write the raw JSON first (even a bad one) so it can be inspected.
     os.makedirs(out_dir, exist_ok=True)
     raw_path = os.path.join(out_dir, f'fotmob_raw_{match_id}.json')
     with open(raw_path, 'w') as f:
         json.dump(match_json, f, indent=2)
     print(f"Wrote raw matchDetails JSON to {raw_path} (for debugging).")
 
+    # Hard-fail on a blocked or wrong-match response. Previously this only
+    # printed a warning and carried on, which let a WhoScored-only report get
+    # saved over a match that already had good FotMob data in the database
+    # (exactly how the 2026-27 matchweek 13 FotMob data was lost).
+    _validate_match_json(match_json, match_id)
+
     return match_json, match_id
+
+
+class FotMobDataError(RuntimeError):
+    """FotMob returned something other than the requested match's data."""
+
+
+def _validate_match_json(match_json, match_id):
+    if isinstance(match_json, dict) and str(match_json.get('code', '')).upper().startswith('TURNSTILE'):
+        raise FotMobDataError(
+            f"FotMob blocked the scrape for match {match_id} (Cloudflare Turnstile). "
+            "No data was saved - the existing database data for this match is unchanged."
+        )
+    if not _matches_target_id(match_json, match_id):
+        found = _search_for_key(match_json, {'matchId'}) if match_json else None
+        raise FotMobDataError(
+            f"FotMob returned the wrong match (got matchId={found}, expected {match_id}) - "
+            "it often serves the NEXT meeting between the two teams instead. "
+            "No data was saved - the existing database data for this match is unchanged."
+        )
 
 
 # ============================================================

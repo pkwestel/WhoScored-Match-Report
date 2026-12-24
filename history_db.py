@@ -691,6 +691,23 @@ def _find_stale_duplicate_match_ids(db: DB, match_id, home_team, away_team, matc
     return [r[0] for r in cur.fetchall()]
 
 
+def _existing_has_fotmob(db: DB, match_id) -> bool:
+    """True if any saved team row for match_id has a non-empty fm_totals namespace."""
+    try:
+        cur = db.execute("SELECT extra_json FROM team_match_stats WHERE match_id = ?", (str(match_id),))
+        rows = cur.fetchall()
+    except Exception:
+        return False
+    for (raw,) in rows:
+        try:
+            extra = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        except (TypeError, ValueError):
+            continue
+        if isinstance(extra, dict) and extra.get('fm_totals'):
+            return True
+    return False
+
+
 def publish_report(db: DB, match_id, home_team, away_team, team_stats: dict, player_stats: dict,
                     shots_df: pd.DataFrame = None, passes_df: pd.DataFrame = None,
                     touches_df: pd.DataFrame = None, carries_df: pd.DataFrame = None,
@@ -713,6 +730,18 @@ def publish_report(db: DB, match_id, home_team, away_team, team_stats: dict, pla
     matchweek:    fotmob_report.extract_matchweek() output, or None if unknown -
                   powers the Fixtures tab's matchweek filter.
     """
+    # Safety net: refuse to replace a match that already has FotMob data with
+    # a save that has none (a blocked/wrong-match FotMob scrape). Raising here,
+    # before anything is deleted, keeps the existing data intact and surfaces
+    # the failure to the caller (the batch runner shows it as a failed match).
+    _new_has_fm = any(isinstance(ex, dict) and ex.get('fm_totals') for ex in team_stats.values())
+    if not _new_has_fm and _existing_has_fotmob(db, match_id):
+        raise RuntimeError(
+            f"FotMob data was NOT updated for match {match_id}: this scrape came back "
+            "without FotMob data, and the database already has FotMob data for this "
+            "match. Nothing was saved - the existing data is unchanged."
+        )
+
     try:
         # See _find_stale_duplicate_match_ids()'s own docstring - this
         # catches a re-saved match whose match_id came out DIFFERENT from a
