@@ -56,42 +56,61 @@ def lookup_urls(db_url, match_id):
     return (row[0], row[1]) if row else (None, None)
 
 
+def read_clipboard_until_valid():
+    """Keep asking until the clipboard holds match data. Returns a file path, or None to skip."""
+    while True:
+        print("\nIn Chrome: right-click the matchDetails row -> Copy -> Copy response.")
+        ans = input("Then come back here and press Enter (type s to skip this match): ").strip()
+        if ans.lower() == "s":
+            return None
+        if ans:  # a dragged-in file
+            return ans.strip("'\"").replace("\\ ", " ")
+        clip = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout.strip()
+        if clip.startswith("{"):
+            path = os.path.join(tempfile.mkdtemp(prefix="fotmob_clip_"), "fotmob.json")
+            with open(path, "w") as f:
+                f.write(clip)
+            return path
+        if not clip:
+            print(">> The clipboard is EMPTY. In Chrome, click the matchDetails row and open "
+                  "its Response tab - if it says 'Failed to load response data', reload the "
+                  "page (Cmd+Shift+R) and copy again.")
+        else:
+            print(f">> The clipboard holds something else: {clip[:70]!r}")
+            print(">> Copy the response in Chrome again and come straight back here.")
+
+
 def main():
     db_url = os.environ.get("DATABASE_URL") or input(
         "Paste your PRODUCTION database connection string: ").strip()
-    competition = input("Competition [Premier League]: ").strip() or "Premier League"
+    competition = "Premier League"
 
     while True:
         print("\n" + "=" * 60)
-        mid = input("FotMob match number, e.g. 5795543 (blank to quit): ").strip().lstrip("#")
-        if not mid:
+        mid = input("FotMob match number, e.g. 5795543 (type q to quit): ").strip().lstrip("#")
+        if mid.lower() == "q":
             break
+        if not mid.isdigit():
+            print(">> Please type just the match number, e.g. 5795543")
+            continue
         ws_url, fm_url = lookup_urls(db_url, mid)
         if ws_url:
             print(f"WhoScored link found in the database: {ws_url}")
         else:
             ws_url = input("No WhoScored link saved for this match - paste it here: ").strip()
         fm_url = fm_url or f"https://www.fotmob.com/matches/{mid}#{mid}"
-        print("\nNow go to Chrome: right-click the matchDetails row -> Copy -> Copy response.")
-        path = input("Then come back here and press Enter (or drag in a saved .json file): ")
-        path = path.strip().strip("'\"").replace("\\ ", " ")
-        if not path:
-            # Read what was just copied in Chrome straight off the clipboard.
-            clip = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
-            if not clip.strip().startswith("{"):
-                print("NOT SAVED: the clipboard doesn't hold match data - copy the "
-                      "response in Chrome again, right before pressing Enter.")
-                continue
-            path = os.path.join(tempfile.mkdtemp(prefix="fotmob_clip_"), "fotmob.json")
-            with open(path, "w") as f:
-                f.write(clip)
+
+        path = read_clipboard_until_valid()
+        if path is None:
+            print("Skipped.")
+            continue
 
         try:
             match_id = fr.extract_match_id(fm_url)
             content = load_fotmob_file(path, match_id)
             home, away = fr.extract_team_names(content)
             shots = fr.compute_shots(content)
-            print(f"\nFile contents: {home} vs {away}, kickoff "
+            print(f"\nFound: {home} vs {away}, kickoff "
                   f"{fr.extract_kickoff_local_str(content) or 'unknown'}, "
                   f"matchweek {fr.extract_matchweek(content) or 'unknown'}, {len(shots)} shots")
             if input("Is that the right match? (y/n): ").strip().lower() != "y":
