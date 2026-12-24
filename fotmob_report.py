@@ -539,7 +539,19 @@ def scrape_match(url: str, out_dir: str = '.'):
         drifted off FotMob entirely, navigates straight back rather than
         continuing to poll a page that can never contain the match data.
         """
-        current_domain = urlparse(driver.current_url).netloc
+        from selenium.common.exceptions import (
+            NoSuchWindowException, WebDriverException,
+        )
+        try:
+            current_domain = urlparse(driver.current_url).netloc
+        except (NoSuchWindowException, WebDriverException):
+            # Window was closed (ad, Turnstile, or crash) - reopen it.
+            print(f"Browser window closed mid-scrape ({context}) - reopening.")
+            driver.get(url)
+            WebDriverWait(driver, PAGE_LOAD_WAIT_SEC).until(
+                EC.presence_of_element_located((By.TAG_NAME, 'body'))
+            )
+            return True
         if current_domain and current_domain != target_domain:
             print(f"Redirected away from FotMob mid-scrape ({context}): "
                   f"now on {current_domain!r}, expected {target_domain!r}. "
@@ -562,14 +574,31 @@ def scrape_match(url: str, out_dir: str = '.'):
 
         # Detect Cloudflare Turnstile bot challenge - if this fires, the
         # page never loads real content and all further polling is pointless.
-        _page_text = driver.page_source or ""
+        from selenium.common.exceptions import (
+            NoSuchWindowException, WebDriverException,
+        )
+        try:
+            _page_text = driver.page_source or ""
+        except (NoSuchWindowException, WebDriverException):
+            # Window closed before we could check - try reopening
+            _page_text = ""
+            _recover_from_redirect(driver, "Turnstile check - window gone")
+            try:
+                _page_text = driver.page_source or ""
+            except (NoSuchWindowException, WebDriverException):
+                _page_text = ""
+
         if "TURNSTILE" in _page_text.upper() or "cf-turnstile" in _page_text.lower():
             # Wait longer - Turnstile's invisible challenge can auto-solve
             # for a real browser, it just sometimes needs more time.
             print("Cloudflare Turnstile challenge detected - waiting for it to auto-solve...")
             for _ts_wait in range(6):
                 time.sleep(5)
-                _page_text = driver.page_source or ""
+                try:
+                    _page_text = driver.page_source or ""
+                except (NoSuchWindowException, WebDriverException):
+                    _page_text = ""
+                    break  # window gone, can't check further
                 if "TURNSTILE" not in _page_text.upper() and "cf-turnstile" not in _page_text.lower():
                     print("Turnstile challenge appears to have cleared.")
                     break
@@ -595,7 +624,14 @@ def scrape_match(url: str, out_dir: str = '.'):
                   "falling back to polling embedded page JSON.")
             for attempt in range(1, HYDRATION_POLL_ATTEMPTS + 1):
                 _recover_from_redirect(driver, f"hydration poll {attempt}")
-                html = driver.page_source
+                try:
+                    html = driver.page_source
+                except (NoSuchWindowException, WebDriverException):
+                    _recover_from_redirect(driver, f"hydration poll {attempt} - window gone")
+                    try:
+                        html = driver.page_source
+                    except (NoSuchWindowException, WebDriverException):
+                        break  # browser is gone, stop polling
                 next_data = _find_next_data_json(html)
                 candidate = _extract_content_json(next_data)
 
