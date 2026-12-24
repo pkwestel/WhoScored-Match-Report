@@ -890,9 +890,13 @@ def _shot_outcome_color(outcome):
 
 def _plot_shots_on_ax(ax, shots_df, half, width, flip_x=False):
     """
-    Plot shot markers on *ax*.  When *flip_x* is True, coordinates are
-    mirrored so the team shoots toward the LEFT goal (used for the away
-    team on a full-pitch map).
+    Plot shot markers on *ax* (half-pitch, goal on right at x=half).
+
+    FotMob coordinates are in **real metres** on a 105 × 68 pitch (NOT
+    0-100 normalised).  x = metres from the team's own goal line
+    (high x → near opponent's goal).  y = metres from one touchline,
+    per-team perspective (y=0 is the team's left when facing their
+    attacking direction).
 
     Silently skips shots whose x/y are NULL or 0 (matches scraped before
     coordinate capture was added).
@@ -912,12 +916,16 @@ def _plot_shots_on_ax(ax, shots_df, half, width, flip_x=False):
 
         xg = float(shot.get("xg", 0) or 0)
 
-        # Map to half-pitch coordinates
-        plot_x = (raw_x - 50) / 50.0 * half  # 0 at halfway, half at goal line
-        plot_y = (100.0 - raw_y) / 100.0 * width  # flip y same as _to_m_y
+        # FotMob coords are real metres.  Half-pitch: x=0 at halfway,
+        # x=half (52.5) at the goal line.  raw_x is from the team's own
+        # goal, so distance into the attacking half = raw_x - half.
+        plot_x = raw_x - half  # 0 at halfway, half at goal line
+
+        # y: team's left (y=0) when facing attack direction = top of image,
+        # team's right (y=width) = bottom.  Flip: plot_y = width - raw_y.
+        plot_y = width - raw_y
 
         if flip_x:
-            # Mirror: 0 becomes full_length, half becomes half
             plot_x = half - plot_x
 
         # Clamp to visible area
@@ -1083,16 +1091,21 @@ def plot_match_shot_map(home_shots, away_shots, home_name, away_name,
 
             xg_val = float(shot.get("xg", 0) or 0)
 
+            # FotMob coords are real metres on a 105×68 pitch.
+            # raw_x = metres from team's own goal line (high = near opponent's goal).
+            # raw_y = metres from touchline, per-team perspective.
             if shoots_left:
-                # Home: x=100 (opponent goal) → 0 (left goal), x=50 → 52.5
-                plot_x = (100.0 - raw_x) / 100.0 * length
-                # Facing left: team's left (y=0) = bottom
-                plot_y = raw_y / 100.0 * width
+                # Home shoots LEFT: opponent's goal at x=0.
+                # raw_x=94 (penalty spot, 11m from goal) → plot_x=11.
+                plot_x = length - raw_x
+                # Home faces left: team's left (y=0) = bottom of image.
+                plot_y = raw_y
             else:
-                # Away: x=100 (opponent goal) → 105 (right goal), x=50 → 52.5
-                plot_x = raw_x / 100.0 * length
-                # Facing right: team's left (y=0) = top
-                plot_y = (100.0 - raw_y) / 100.0 * width
+                # Away shoots RIGHT: opponent's goal at x=105.
+                # raw_x=94 → plot_x=94 (11m from right goal at 105).
+                plot_x = raw_x
+                # Away faces right: team's left (y=0) = top of image.
+                plot_y = width - raw_y
 
             # Clamp to pitch
             plot_x = max(0, min(length, plot_x))
