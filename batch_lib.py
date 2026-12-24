@@ -86,7 +86,7 @@ def find_existing_match(db_url, home_name, away_name, match_date_iso):
     return False
 
 
-def run_combined_report(ws_url, fm_url, fm_out_dir, status_cb=None):
+def run_combined_report(ws_url, fm_url, fm_out_dir, status_cb=None, fm_json=None):
     """
     Runs the exact same scrape-and-compute sequence combined_streamlit_app.py's
     single-match flow already uses, for one (WhoScored URL, FotMob URL) pair,
@@ -152,8 +152,14 @@ def run_combined_report(ws_url, fm_url, fm_out_dir, status_cb=None):
     # above intentionally still uses THIS (pre-merge) passing_out - it
     # doesn't need that column and was never asked to show it.
 
-    _status("Opening the FotMob match page (a real Chrome window will pop up)...")
-    fm_match_json, fm_match_id = fr.scrape_match(fm_url.strip(), out_dir=fm_out_dir)
+    if fm_json is not None:
+        # FotMob data supplied directly (a JSON file saved by hand from the
+        # browser - see import_fotmob_json.py) instead of scraped.
+        _status("Using supplied FotMob JSON (no FotMob scrape)...")
+        fm_match_json, fm_match_id = fm_json, fr.extract_match_id(fm_url.strip())
+    else:
+        _status("Opening the FotMob match page (a real Chrome window will pop up)...")
+        fm_match_json, fm_match_id = fr.scrape_match(fm_url.strip(), out_dir=fm_out_dir)
     fm_home_name, fm_away_name = fr.extract_team_names(fm_match_json)
     referee = fr.extract_referee(fm_match_json)
     # Real kickoff date+time (UK local), not just a date - see save_report_to_db()
