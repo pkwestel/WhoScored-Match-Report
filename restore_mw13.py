@@ -7,6 +7,7 @@ Usage:
 You'll be prompted to paste two connection strings.
 """
 import psycopg2
+from psycopg2.extras import execute_values
 import sys
 
 
@@ -61,9 +62,6 @@ def main():
     match_ids = [m[0] for m in matches]
     placeholders = ','.join(['%s'] * len(match_ids))
 
-    # Tables to restore — delete child tables first (foreign keys reference
-    # matches), then matches.  Insert in reverse order: matches first, then
-    # child tables.
     child_tables = [
         "team_match_stats",
         "player_match_stats",
@@ -74,7 +72,22 @@ def main():
     ]
     tables = ["matches"] + child_tables
 
-    # Connect to production
+    # Read ALL data from restored branch first (before connecting to production)
+    print("\nReading data from restored branch...")
+    table_data = {}
+    for table in tables:
+        old_cur.execute(f"SELECT * FROM {table} WHERE match_id IN ({placeholders}) LIMIT 0", match_ids)
+        columns = [desc[0] for desc in old_cur.description]
+
+        old_cur.execute(f"SELECT * FROM {table} WHERE match_id IN ({placeholders})", match_ids)
+        rows = old_cur.fetchall()
+        table_data[table] = (columns, rows)
+        print(f"  {table}: read {len(rows)} rows")
+
+    old_conn.close()
+    print("Restored branch connection closed.")
+
+    # Connect to production and do fast batch inserts
     print("\nConnecting to production...")
     new_conn = psycopg2.connect(new_dsn)
     new_cur = new_conn.cursor()
@@ -87,23 +100,19 @@ def main():
         new_cur.execute(f"DELETE FROM matches WHERE match_id IN ({placeholders})", match_ids)
         print(f"  matches: deleted {new_cur.rowcount} old rows")
 
-        # Insert matches first (parent), then child tables
+        # Batch insert — matches first (parent), then child tables
         for table in tables:
-            # Get column names from restored branch
-            old_cur.execute(f"SELECT * FROM {table} WHERE match_id IN ({placeholders}) LIMIT 0", match_ids)
-            columns = [desc[0] for desc in old_cur.description]
-            col_list = ', '.join(columns)
-            col_placeholders = ', '.join(['%s'] * len(columns))
-
-            # Read rows from restored branch
-            old_cur.execute(f"SELECT {col_list} FROM {table} WHERE match_id IN ({placeholders})", match_ids)
-            rows = old_cur.fetchall()
-
-            # Insert restored rows
+            columns, rows = table_data[table]
             if rows:
-                for row in rows:
-                    new_cur.execute(f"INSERT INTO {table} ({col_list}) VALUES ({col_placeholders})", row)
-
+                col_list = ', '.join(columns)
+                template = '(' + ', '.join(['%s'] * len(columns)) + ')'
+                execute_values(
+                    new_cur,
+                    f"INSERT INTO {table} ({col_list}) VALUES %s",
+                    rows,
+                    template=template,
+                    page_size=500,
+                )
             print(f"  {table}: inserted {len(rows)} restored rows")
 
         new_conn.commit()
@@ -116,7 +125,6 @@ def main():
         sys.exit(1)
 
     finally:
-        old_conn.close()
         new_conn.close()
 
 
