@@ -488,6 +488,11 @@ def _extract_via_network_logs(driver, match_id):
         except json.JSONDecodeError:
             print(f"  {resp_url}: response body wasn't valid JSON")
             continue
+        # Skip Cloudflare Turnstile challenge responses - these are bot
+        # blocks, not real match data.
+        if isinstance(data, dict) and data.get('code', '').upper().startswith('TURNSTILE'):
+            print(f"  {resp_url}: Cloudflare Turnstile block (not match data) - skipping")
+            continue
         found_id = _search_for_key(data, {'matchId'})
         found_shots = len(_shots_list(data) or [])
         print(f"  {resp_url} -> matchId={found_id}, shots={found_shots}")
@@ -554,6 +559,33 @@ def scrape_match(url: str, out_dir: str = '.'):
         )
         # Give the page's own JS time to hydrate and make its real request.
         time.sleep(HYDRATION_POLL_INTERVAL_SEC * 4)
+
+        # Detect Cloudflare Turnstile bot challenge - if this fires, the
+        # page never loads real content and all further polling is pointless.
+        _page_text = driver.page_source or ""
+        if "TURNSTILE" in _page_text.upper() or "cf-turnstile" in _page_text.lower():
+            # Wait longer - Turnstile's invisible challenge can auto-solve
+            # for a real browser, it just sometimes needs more time.
+            print("Cloudflare Turnstile challenge detected - waiting for it to auto-solve...")
+            for _ts_wait in range(6):
+                time.sleep(5)
+                _page_text = driver.page_source or ""
+                if "TURNSTILE" not in _page_text.upper() and "cf-turnstile" not in _page_text.lower():
+                    print("Turnstile challenge appears to have cleared.")
+                    break
+            else:
+                raise RuntimeError(
+                    "FotMob is blocking this request with a Cloudflare Turnstile "
+                    "bot-detection challenge that couldn't be auto-solved. This "
+                    "usually means FotMob has tightened their anti-scraping "
+                    "measures. Try:\n"
+                    "  1. Wait a few minutes and try again (rate limiting may clear)\n"
+                    "  2. Try scraping at a different time (off-peak hours)\n"
+                    "  3. Clear browser cookies/cache and try again\n"
+                    "  4. Open the match page manually in your regular browser "
+                    "first, let it pass the challenge, then try the scrape"
+                )
+
         _recover_from_redirect(driver, "before network-log extraction")
 
         match_json = _extract_via_network_logs(driver, match_id)
