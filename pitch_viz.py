@@ -724,21 +724,26 @@ def plot_touch_map(touches_df, player_name, player_team=None, home_name=None, aw
 
 
 # ── Shot map ─────────────────────────────────────────────────────────
-# Color palette for shot outcomes - Goal pops with green, the rest use
-# muted tones so goals dominate the visual.
+# Color palette for shot outcomes
 SHOT_OUTCOME_COLORS = {
     "Goal":       "#2e7d32",   # strong green
-    "Saved":      "#f9a825",   # amber/yellow
+    "Saved":      "#1565c0",   # blue
     "Off Target": "#e53935",   # red
-    "Blocked":    "#1565c0",   # blue
-    "Hit Post":   "#6a1b9a",   # purple
+    "Blocked":    "#888888",   # grey
+    "Off Post":   "#f9a825",   # yellow
 }
+# Legacy label mapping — DB stores "Hit Post" but display is "Off Post"
+_SHOT_OUTCOME_LABEL_MAP = {"Hit Post": "Off Post"}
+
 SHOT_OUTCOME_DEFAULT_COLOR = "#888888"  # fallback for unlabeled outcomes
 
 # FotMob situation values classified as set pieces for the black-ring treatment.
 _SHOT_MAP_SET_PIECE_SITUATIONS = {
     "SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece",
 }
+
+# Shared marker transparency
+_SHOT_ALPHA = 0.70
 
 
 def _draw_half_pitch(ax):
@@ -786,18 +791,105 @@ def _draw_half_pitch(ax):
     ax.add_patch(Rectangle((half, center_y - 3.66), 2, 7.32,
                             fill=False, color=lc, lw=lw, zorder=1))
 
-    # Watermark
+    # Watermark — darker so the grey stripes don't wash it out
     watermark_x = half * 0.45
     watermark_y = center_y
+    wm_color = "#b0b0b0"
     wtxt = ax.text(watermark_x, watermark_y, "@pkwestel", ha="center", va="center",
-                    color=PITCH_DARK, fontsize=20, fontweight="bold", alpha=1.0, zorder=1.5)
-    wtxt.set_path_effects([path_effects.withStroke(linewidth=1.8, foreground=PITCH_DARK)])
+                    color=wm_color, fontsize=20, fontweight="bold", alpha=1.0, zorder=1.5)
+    wtxt.set_path_effects([path_effects.withStroke(linewidth=1.8, foreground=wm_color)])
 
     pad = PITCH_PAD_M
     ax.set_xlim(-pad, half + pad + 2.5)   # extra 2.5 for the goal posts
     ax.set_ylim(-pad, width + pad)
     ax.set_aspect("equal")
     ax.axis("off")
+
+
+def _shot_outcome_color(outcome):
+    """Resolve display label and color for a shot outcome."""
+    display = _SHOT_OUTCOME_LABEL_MAP.get(outcome, outcome)
+    return display, SHOT_OUTCOME_COLORS.get(display, SHOT_OUTCOME_DEFAULT_COLOR)
+
+
+def _plot_shots_on_ax(ax, shots_df, half, width, flip_x=False):
+    """
+    Plot shot markers on *ax*.  When *flip_x* is True, coordinates are
+    mirrored so the team shoots toward the LEFT goal (used for the away
+    team on a full-pitch map).
+
+    Silently skips shots whose x/y are NULL or 0 (matches scraped before
+    coordinate capture was added).
+    """
+    import pandas as _pd
+
+    for _, shot in shots_df.iterrows():
+        raw_x = shot.get("x")
+        raw_y = shot.get("y")
+        # Skip shots with missing coordinates
+        if raw_x is None or raw_y is None or _pd.isna(raw_x) or _pd.isna(raw_y):
+            continue
+        raw_x = float(raw_x)
+        raw_y = float(raw_y)
+        if raw_x == 0 and raw_y == 0:
+            continue
+
+        xg = float(shot.get("xg", 0) or 0)
+
+        # Map to half-pitch coordinates
+        plot_x = (raw_x - 50) / 50.0 * half  # 0 at halfway, half at goal line
+        plot_y = (100.0 - raw_y) / 100.0 * width  # flip y same as _to_m_y
+
+        if flip_x:
+            # Mirror: 0 becomes full_length, half becomes half
+            plot_x = half - plot_x
+
+        # Clamp to visible area
+        plot_x = max(0, min(half, plot_x))
+        plot_y = max(0, min(width, plot_y))
+
+        # Size from xG (min 60, max 450 marker area)
+        size = max(60, min(450, xg * 550 + 40))
+
+        # Color from outcome
+        outcome = shot.get("outcome", "")
+        _, color = _shot_outcome_color(outcome)
+
+        # Edge: black ring for set pieces, thin white otherwise
+        situation = shot.get("situation", "")
+        is_set_piece = situation in _SHOT_MAP_SET_PIECE_SITUATIONS
+        edge_color = "#000000" if is_set_piece else "white"
+        edge_width = 2.0 if is_set_piece else 0.8
+
+        # Shape: triangle for headers, square for everything else
+        body_part = shot.get("body_part", "")
+        marker = "^" if body_part == "Head" else "s"
+
+        ax.scatter(plot_x, plot_y, s=size, c=color, marker=marker,
+                   edgecolors=edge_color, linewidths=edge_width,
+                   zorder=3, alpha=_SHOT_ALPHA)
+
+
+def _draw_shot_legend(fig, legend_y):
+    """Draw the shared shot-map legend (outcome colors, shape key, set piece ring)."""
+    legend_items = list(SHOT_OUTCOME_COLORS.items())
+    n = len(legend_items)
+    total_slots = n + 2  # extra slots for shape key and set piece key
+    for i, (label, color) in enumerate(legend_items):
+        x_pos = (i + 0.5) / total_slots
+        fig.text(x_pos, legend_y, "■", color=color, fontsize=14,
+                  fontname=PASS_MAP_FONT, ha="center", va="center")
+        fig.text(x_pos, legend_y - 0.035, label, color=TITLE_COLOR, fontsize=8,
+                  fontname=PASS_MAP_FONT, ha="center", va="center")
+
+    # Shape key
+    shape_x = (n + 0.5) / total_slots
+    fig.text(shape_x, legend_y, "■ = Foot  ▲ = Header", color=TITLE_COLOR, fontsize=8.5,
+              fontname=PASS_MAP_FONT, ha="center", va="center")
+    # Set piece ring key
+    ring_x = (n + 1.5) / total_slots
+    fig.text(ring_x, legend_y, "Black ring = Set Piece", color=TITLE_COLOR, fontsize=8.5,
+              fontname=PASS_MAP_FONT, ha="center", va="center")
 
 
 def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
@@ -809,23 +901,22 @@ def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
     xg (float), outcome (Goal/Saved/Off Target/Blocked/Hit Post),
     body_part (Head/Left Foot/Right Foot/Other), situation (FotMob situation string).
 
-    Marker shape: square for foot shots, triangle for headers.
-    Marker size: proportional to xG.
-    Black edge ring on set-piece shots.
-    Color: by outcome.
+    Shots with NULL/0 x,y are silently skipped.
+    Stat items are displayed ABOVE the pitch under the title.
     """
     length, width = PITCH_LEN_M, PITCH_WID_M
     half = length / 2.0
     pad = PITCH_PAD_M
 
     # Figure sizing — horizontal half-pitch
-    pitch_w_in = 9.0  # inches for the half pitch
+    pitch_w_in = 9.0
     aspect = (width + 2 * pad) / (half + pad + 2.5)
     pitch_h_in = pitch_w_in * aspect
 
     top_pad_in = _TITLE_TOP_PAD_IN
-    bottom_pad_in = 1.0  # legend + stat line
-    fig_h = pitch_h_in + top_pad_in + bottom_pad_in
+    stat_line_in = 0.35 if stat_items else 0.0  # space between title and pitch for stats
+    bottom_pad_in = 0.65   # legend only (stats moved to top)
+    fig_h = pitch_h_in + top_pad_in + stat_line_in + bottom_pad_in
     fig_w = pitch_w_in
 
     fig = plt.figure(figsize=(fig_w, fig_h))
@@ -841,74 +932,149 @@ def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
     if _is_man_utd(team_name):
         _draw_corner_logo(fig, fig_w, fig_h, _load_logo(MANU_LOGO_PATH), side="right")
 
-    # Plot each shot
-    for _, shot in shots_df.iterrows():
-        # Convert normalized coords to metres on the half-pitch
-        # x: 0-100 along full pitch length; we subtract 50 to get 0-50 range for attacking half
-        raw_x = float(shot.get("x", 0) or 0)
-        raw_y = float(shot.get("y", 0) or 0)
-        xg = float(shot.get("xg", 0) or 0)
-
-        # Map to half-pitch coordinates
-        plot_x = (raw_x - 50) / 50.0 * half  # 0 at halfway, half at goal line
-        plot_y = (100.0 - raw_y) / 100.0 * width  # flip y same as _to_m_y
-
-        # Clamp to visible area
-        plot_x = max(0, min(half, plot_x))
-        plot_y = max(0, min(width, plot_y))
-
-        # Size from xG (min 60, max 450 marker area)
-        size = max(60, min(450, xg * 550 + 40))
-
-        # Color from outcome
-        outcome = shot.get("outcome", "")
-        color = SHOT_OUTCOME_COLORS.get(outcome, SHOT_OUTCOME_DEFAULT_COLOR)
-
-        # Edge: black ring for set pieces, thin white otherwise
-        situation = shot.get("situation", "")
-        is_set_piece = situation in _SHOT_MAP_SET_PIECE_SITUATIONS
-        edge_color = "#000000" if is_set_piece else "white"
-        edge_width = 2.0 if is_set_piece else 0.8
-
-        # Shape: triangle for headers, square for everything else
-        body_part = shot.get("body_part", "")
-        marker = "^" if body_part == "Head" else "s"
-
-        ax.scatter(plot_x, plot_y, s=size, c=color, marker=marker,
-                   edgecolors=edge_color, linewidths=edge_width,
-                   zorder=3, alpha=0.9)
+    # Plot shots
+    _plot_shots_on_ax(ax, shots_df, half, width)
 
     # Title block
     _draw_title_block(fig, fig_h, title, team_name, None, None,
                        subtitle, "Shot Map", None, competition)
 
-    # Legend — outcome colors + shape key + set piece ring
-    legend_y = (bottom_pad_in * 0.62) / fig_h
-    legend_items = list(SHOT_OUTCOME_COLORS.items())
-    n = len(legend_items)
-    for i, (label, color) in enumerate(legend_items):
-        x_pos = (i + 0.5) / (n + 2)   # leave room for shape/ring keys
-        fig.text(x_pos, legend_y, "■", color=color, fontsize=14,
-                  fontname=PASS_MAP_FONT, ha="center", va="center")
-        fig.text(x_pos, legend_y - 0.035, label, color=TITLE_COLOR, fontsize=8,
-                  fontname=PASS_MAP_FONT, ha="center", va="center")
-
-    # Shape key: square = foot, triangle = header
-    shape_x = (n + 0.5) / (n + 2)
-    fig.text(shape_x, legend_y, "■ = Foot  ▲ = Header", color=TITLE_COLOR, fontsize=8.5,
-              fontname=PASS_MAP_FONT, ha="center", va="center")
-    # Set piece ring key
-    ring_x = (n + 1.5) / (n + 2)
-    fig.text(ring_x, legend_y, "Black ring = Set Piece", color=TITLE_COLOR, fontsize=8.5,
-              fontname=PASS_MAP_FONT, ha="center", va="center")
-
-    # Stat line
+    # Stat line — ABOVE the pitch, below title block
     if stat_items:
-        stats_y = (bottom_pad_in * 0.18) / fig_h
+        stats_y = 1.0 - (top_pad_in + stat_line_in * 0.5) / fig_h
         n_stats = len(stat_items)
         for i, (text, color) in enumerate(stat_items):
             x = (i + 0.5) / n_stats
             fig.text(x, stats_y, text, color=color, fontsize=11.5, fontweight="bold",
                       fontname=PASS_MAP_FONT, ha="center", va="center")
+
+    # Legend — at the bottom
+    legend_y = (bottom_pad_in * 0.55) / fig_h
+    _draw_shot_legend(fig, legend_y)
+
+    return fig
+
+
+def plot_match_shot_map(home_shots, away_shots, home_name, away_name,
+                         match_date=None, competition=None):
+    """
+    Full-pitch shot map for a single match — home team shoots RIGHT,
+    away team shoots LEFT.  Both halves are drawn.
+    """
+    length, width = PITCH_LEN_M, PITCH_WID_M
+    half = length / 2.0
+    pad = PITCH_PAD_M
+
+    # Figure sizing — full pitch, horizontal
+    pitch_w_in = 11.0
+    aspect = (width + 2 * pad) / (length + 2 * pad + 4)   # extra 4 for both goals
+    pitch_h_in = pitch_w_in * aspect
+
+    top_pad_in = _TITLE_TOP_PAD_IN
+    stat_line_in = 0.35
+    bottom_pad_in = 0.65
+    fig_h = pitch_h_in + top_pad_in + stat_line_in + bottom_pad_in
+    fig_w = pitch_w_in
+
+    fig = plt.figure(figsize=(fig_w, fig_h))
+    fig.patch.set_facecolor(MAIN_BG)
+
+    bottom_frac = bottom_pad_in / fig_h
+    axes_h_frac = pitch_h_in / fig_h
+    ax = fig.add_axes([0.02, bottom_frac, 0.96, axes_h_frac])
+
+    # Draw full pitch (reuse existing draw_pitch)
+    draw_pitch(ax)
+
+    # Home team shoots RIGHT (attacking half x > 52.5)
+    # Away team shoots LEFT (we mirror their coords so they appear on the left half)
+    # Home shots: map 50-100 → 52.5-105 (right half)
+    import pandas as _pd
+    for _, shot in home_shots.iterrows():
+        raw_x = shot.get("x")
+        raw_y = shot.get("y")
+        if raw_x is None or raw_y is None or _pd.isna(raw_x) or _pd.isna(raw_y):
+            continue
+        raw_x, raw_y = float(raw_x), float(raw_y)
+        if raw_x == 0 and raw_y == 0:
+            continue
+
+        xg = float(shot.get("xg", 0) or 0)
+        plot_x = _to_m_x(raw_x)
+        plot_y = _to_m_y(raw_y)
+        plot_x = max(half, min(length, plot_x))
+        plot_y = max(0, min(width, plot_y))
+
+        size = max(60, min(450, xg * 550 + 40))
+        _, color = _shot_outcome_color(shot.get("outcome", ""))
+        situation = shot.get("situation", "")
+        is_sp = situation in _SHOT_MAP_SET_PIECE_SITUATIONS
+        ec = "#000000" if is_sp else "white"
+        ew = 2.0 if is_sp else 0.8
+        marker = "^" if shot.get("body_part", "") == "Head" else "s"
+        ax.scatter(plot_x, plot_y, s=size, c=color, marker=marker,
+                   edgecolors=ec, linewidths=ew, zorder=3, alpha=_SHOT_ALPHA)
+
+    # Away shots: mirror so they shoot toward the LEFT goal
+    for _, shot in away_shots.iterrows():
+        raw_x = shot.get("x")
+        raw_y = shot.get("y")
+        if raw_x is None or raw_y is None or _pd.isna(raw_x) or _pd.isna(raw_y):
+            continue
+        raw_x, raw_y = float(raw_x), float(raw_y)
+        if raw_x == 0 and raw_y == 0:
+            continue
+
+        xg = float(shot.get("xg", 0) or 0)
+        # Mirror: x=100 (opponent goal) → x=0 (left goal), x=50 → x=50
+        mirror_x = 100.0 - raw_x
+        plot_x = _to_m_x(mirror_x)
+        plot_y = _to_m_y(raw_y)
+        plot_x = max(0, min(half, plot_x))
+        plot_y = max(0, min(width, plot_y))
+
+        size = max(60, min(450, xg * 550 + 40))
+        _, color = _shot_outcome_color(shot.get("outcome", ""))
+        situation = shot.get("situation", "")
+        is_sp = situation in _SHOT_MAP_SET_PIECE_SITUATIONS
+        ec = "#000000" if is_sp else "white"
+        ew = 2.0 if is_sp else 0.8
+        marker = "^" if shot.get("body_part", "") == "Head" else "s"
+        ax.scatter(plot_x, plot_y, s=size, c=color, marker=marker,
+                   edgecolors=ec, linewidths=ew, zorder=3, alpha=_SHOT_ALPHA)
+
+    # Logos
+    _draw_corner_logo(fig, fig_w, fig_h, _load_logo(LOGO_PATH), side="left")
+
+    # Title block — "Home vs Away"
+    title_text = f"{home_name} vs {away_name}"
+    _draw_title_block(fig, fig_h, title_text, home_name, home_name, away_name,
+                       None, "Shot Map", match_date, competition)
+
+    # Stat line above pitch — home stats | away stats
+    import pandas as _pd2
+    def _shot_stats(df):
+        valid = df.dropna(subset=["x", "y"])
+        valid = valid[(valid["x"] != 0) | (valid["y"] != 0)]
+        n = len(valid)
+        g = int((valid["outcome"] == "Goal").sum()) if n else 0
+        xg = valid["xg"].sum() if n else 0
+        return n, g, xg
+
+    h_n, h_g, h_xg = _shot_stats(home_shots)
+    a_n, a_g, a_xg = _shot_stats(away_shots)
+    stats_y = 1.0 - (top_pad_in + stat_line_in * 0.5) / fig_h
+    stat_texts = [
+        (f"{home_name}: {h_n} Shots, {h_g} Goals, {h_xg:.2f} xG", HOME_TEAM_COLOR),
+        (f"{away_name}: {a_n} Shots, {a_g} Goals, {a_xg:.2f} xG", AWAY_TEAM_COLOR),
+    ]
+    for i, (text, color) in enumerate(stat_texts):
+        x = (i + 0.5) / len(stat_texts)
+        fig.text(x, stats_y, text, color=color, fontsize=10.5, fontweight="bold",
+                  fontname=PASS_MAP_FONT, ha="center", va="center")
+
+    # Legend at bottom
+    legend_y = (bottom_pad_in * 0.55) / fig_h
+    _draw_shot_legend(fig, legend_y)
 
     return fig

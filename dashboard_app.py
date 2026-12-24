@@ -58,6 +58,7 @@ import streamlit as st
 
 import history_db as hdb
 from pitch_viz import (plot_pass_map, plot_carry_map, plot_touch_map, plot_shot_map,
+                       plot_match_shot_map,
                        PASS_CATEGORY_COLORS, CARRY_CATEGORY_COLORS, TITLE_COLOR,
                        HOME_TEAM_COLOR, AWAY_TEAM_COLOR)
 from app_logo import logo_img_tag
@@ -3083,10 +3084,10 @@ def _render_match_detail(db, match_id):
     # Pass Pairs/Shot Pairs sit right after Passes Received and before Touch
     # Map - the same relative position as the main dashboard's own tab bar
     # (see _DASH_TABS), just one level down on a single match's report.
-    (mt_totals, mt_players, mt_shots, mt_advanced, mt_passmap, mt_passrecv,
+    (mt_totals, mt_players, mt_shots, mt_advanced, mt_shotmap, mt_passmap, mt_passrecv,
      mt_carrymap, mt_pass_pairs, mt_shot_pairs, mt_touchmap) = st.tabs(
-        ["Team Totals", "Player Stats", "Shots", "Advanced Stats", "Pass Map", "Passes Received",
-         "Carries Map", "Pass Pairs", "Shot Pairs", "Touch Map"]
+        ["Team Totals", "Player Stats", "Shots", "Advanced Stats", "Shot Map", "Pass Map",
+         "Passes Received", "Carries Map", "Pass Pairs", "Shot Pairs", "Touch Map"]
     )
 
     with mt_totals:
@@ -3239,6 +3240,45 @@ def _render_match_detail(db, match_id):
                             header_font_size="1.0em", body_font_size="0.9em",
                             cell_padding="6px 14px", header_padding="8px 14px",
                         )
+
+    with mt_shotmap:
+        _home_shots = hdb.fetch_shots(db, match_id=match_id, team=home_team_name)
+        _away_shots = hdb.fetch_shots(db, match_id=match_id, team=away_team_name)
+        _total_shots = len(_home_shots) + len(_away_shots)
+        if _total_shots == 0:
+            st.info("No shot data saved for this match.")
+        else:
+            # Check how many have valid coordinates
+            _has_coords_h = _home_shots[((_home_shots["x"].notna()) & (_home_shots["x"] != 0)) |
+                                         ((_home_shots["y"].notna()) & (_home_shots["y"] != 0))] if not _home_shots.empty else _home_shots
+            _has_coords_a = _away_shots[((_away_shots["x"].notna()) & (_away_shots["x"] != 0)) |
+                                         ((_away_shots["y"].notna()) & (_away_shots["y"] != 0))] if not _away_shots.empty else _away_shots
+            if len(_has_coords_h) == 0 and len(_has_coords_a) == 0:
+                st.warning(f"{_total_shots} shots recorded but none have location data. "
+                           "Re-scrape this match to populate shot coordinates.")
+            else:
+                _match_date = date_part or ""
+                _match_comp = row["Competition"] or ""
+                fig = plot_match_shot_map(
+                    _home_shots, _away_shots,
+                    home_team_name, away_team_name,
+                    match_date=_match_date,
+                    competition=_match_comp,
+                )
+                st.pyplot(fig, use_container_width=True)
+                # Download button
+                _buf = io.BytesIO()
+                fig.savefig(_buf, format="png", dpi=180, bbox_inches="tight",
+                            facecolor=fig.get_facecolor())
+                _buf.seek(0)
+                st.download_button(
+                    "Download Shot Map",
+                    data=_buf.getvalue(),
+                    file_name=f"shot_map_{home_team_name}_vs_{away_team_name}.png",
+                    mime="image/png",
+                    key="match_detail_shotmap_download",
+                )
+                plt.close(fig)
 
     matches_for_this_match = hdb.fetch_matches(db)
     matches_for_this_match = matches_for_this_match[matches_for_this_match["match_id"] == match_id]
@@ -3419,273 +3459,270 @@ def _render_team_page(db, team, season=None):
     else:
         competition = competitions[0] if competitions else None
 
-    # Match-report tables, season-cumulative rather than one match's worth -
-    # General Stats (né "Scoring Stats" - renamed since it now also carries
-    # Age/Appearances/Starts, not just scoring numbers) is the first of
-    # these; more categories (Possession, Passing, Defensive Actions, ...)
-    # land here the same way later. Column labels are the exact same ones
-    # the match report itself uses (see _SCORING_STATS_COLUMNS) - no
-    # 'Total ...' relabeling, even though every number is now a season sum
-    # rather than one match's.
-    st.subheader("General Stats")
-    scoring_stats = hdb.fetch_team_season_scoring_stats(db, team, season, competition=competition)
-    if scoring_stats.empty:
-        st.info(f"No scoring stats saved yet for {_display_team_name(team)} in {season}.")
-    else:
-        _render_general_stats_table(scoring_stats, team_for_player_links=team)
+    # ── Top-level team page tabs: General Stats vs Shot Maps ──
+    _team_tab_general, _team_tab_shotmap = st.tabs(["General Stats", "Shot Maps"])
 
-    st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
-
-    # Match log — tabbed view: Results (the original fixture table) plus
-    # per-match breakdowns for Shots, Passing, Touches, and Team Style.
-    # Each category-specific tab has its own For/Against toggle.
-    st.subheader("Match Log")
-    _ml_tab_names = ["Results", "Shots", "Passing", "Touches", "Team Style"]
-    _ml_tabs = st.tabs(_ml_tab_names)
-
-    with _ml_tabs[0]:
-        match_log = hdb.fetch_team_match_log(db, team, season, competition=competition)
-        if match_log.empty:
-            st.info(f"No matches saved yet for {_display_team_name(team)} in {season}.")
+    # ==================================================================
+    # GENERAL STATS TAB — all existing tables
+    # ==================================================================
+    with _team_tab_general:
+        st.subheader("General Stats")
+        scoring_stats = hdb.fetch_team_season_scoring_stats(db, team, season, competition=competition)
+        if scoring_stats.empty:
+            st.info(f"No scoring stats saved yet for {_display_team_name(team)} in {season}.")
         else:
-            _render_fixtures_like_table(match_log)
+            _render_general_stats_table(scoring_stats, team_for_player_links=team)
 
-    # --- Shots match log ---
-    with _ml_tabs[1]:
-        _ml_shots_against = st.toggle("Against", key="ml_shots_against",
-                                      help="Show opponent shot stats for each match")
-        _ml_shots = hdb.fetch_team_match_log_shots(
-            db, team, season, competition=competition, against=_ml_shots_against)
-        if _ml_shots.empty:
-            st.info("No shot data available.")
-        else:
-            _ml_shots["Opponent"] = _ml_shots["Opponent"].map(_display_team_name)
-            _render_sticky_col_table(_ml_shots)
-
-    # --- Passing match log ---
-    with _ml_tabs[2]:
-        _ml_pass_against = st.toggle("Against", key="ml_passing_against",
-                                     help="Show opponent passing stats for each match")
-        _ml_passing = hdb.fetch_team_match_log_passing(
-            db, team, season, competition=competition, against=_ml_pass_against)
-        if _ml_passing.empty:
-            st.info("No passing data available.")
-        else:
-            _ml_passing["Opponent"] = _ml_passing["Opponent"].map(_display_team_name)
-            _render_sticky_col_table(_ml_passing)
-
-    # --- Touches match log ---
-    with _ml_tabs[3]:
-        _ml_touch_against = st.toggle("Against", key="ml_touches_against",
-                                      help="Show opponent touch stats for each match")
-        _ml_touches = hdb.fetch_team_match_log_touches(
-            db, team, season, competition=competition, against=_ml_touch_against)
-        if _ml_touches.empty:
-            st.info("No touch data available.")
-        else:
-            _ml_touches["Opponent"] = _ml_touches["Opponent"].map(_display_team_name)
-            _render_sticky_col_table(_ml_touches)
-
-    # --- Team Style match log ---
-    with _ml_tabs[4]:
-        _ml_style_against = st.toggle("Against", key="ml_style_against",
-                                      help="Show opponent Team Style stats for each match")
-        _ml_style = hdb.fetch_team_match_log_team_style(
-            db, team, season, competition=competition, against=_ml_style_against)
-        if _ml_style.empty:
-            st.info("No Team Style data available.")
-        else:
-            _ml_style["Opponent"] = _ml_style["Opponent"].map(_display_team_name)
-            _render_sticky_col_table(_ml_style)
-
-    # Shooting table - season-cumulative per-player shooting stats drawn
-    # from fm_scoring (Shots, Goals, NPxG, PS-xG) and the shots table
-    # (body part counts). Placed between Match Log and Possession as
-    # requested. Custom HTML table (not st.dataframe) because the G-NPxG
-    # column needs per-cell text color (dark green > 0, dark red < 0).
-    st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
-    st.subheader("Shooting")
-    shooting_stats = hdb.fetch_team_season_shooting(db, team, season, competition=competition)
-    if shooting_stats.empty:
-        st.info(f"No shooting stats saved yet for {_display_team_name(team)} in {season}.")
-    else:
-        _render_shooting_table(shooting_stats, team_for_player_links=team)
-
-    # The remaining match-report Player Stats categories (see the match
-    # detail view's own mt_players tab), season-cumulative the same way
-    # General Stats above is - one table per category (not a home/away
-    # split, since this whole page is already scoped to one team), each
-    # simply summed across every match this team's played this season via
-    # history_db._fetch_team_season_category_table(). Plain st.dataframe
-    # (no merged/grouped header) since none of these were asked to grow
-    # extra column groups the way General Stats was.
-    #
-    # Each table gets its OWN independent Per 90 toggle (rather than one
-    # shared toggle for all 4) - a separate widget key per category means
-    # Streamlit tracks each one's on/off state completely separately, so
-    # switching e.g. Passing to Per 90 has no effect on Possession's own
-    # toggle. All 4 share the same 'Minutes' column General Stats already
-    # computed above (Player -> Minutes, including its own 'Team Total'
-    # entry) rather than re-deriving minutes per table - see
-    # _convert_to_per90()'s own docstring.
-    minutes_by_player = (
-        dict(zip(scoring_stats["Player"], scoring_stats["Minutes"])) if not scoring_stats.empty else {}
-    )
-
-    _SEASON_CATEGORY_FETCHERS = [
-        ("Possession", hdb.fetch_team_season_possession),
-        ("Passing", hdb.fetch_team_season_passing),
-        ("Defensive Actions", hdb.fetch_team_season_defensive_actions),
-        ("Defensive Action Locations", hdb.fetch_team_season_defensive_locations),
-    ]
-    for title, fetcher in _SEASON_CATEGORY_FETCHERS:
         st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
-        header_col, toggle_col = st.columns([5, 1])
-        with header_col:
-            st.subheader(title)
-        with toggle_col:
-            show_per90 = st.toggle(
-                "Per 90",
-                key=f"team_page_per90_{title}",
-                help=f"Converts the {title} table into (stat / Minutes) × 90 rates "
-                     "instead of season totals.",
-            )
-        category_df = fetcher(db, team, season, competition=competition)
-        if category_df.empty:
-            st.info(f"No {title.lower()} stats saved yet for {_display_team_name(team)} in {season}.")
+
+        # Match log — tabbed view: Results (the original fixture table) plus
+        # per-match breakdowns for Shots, Passing, Touches, and Team Style.
+        # Each category-specific tab has its own For/Against toggle.
+        st.subheader("Match Log")
+        _ml_tab_names = ["Results", "Shots", "Passing", "Touches", "Team Style"]
+        _ml_tabs = st.tabs(_ml_tab_names)
+
+        with _ml_tabs[0]:
+            match_log = hdb.fetch_team_match_log(db, team, season, competition=competition)
+            if match_log.empty:
+                st.info(f"No matches saved yet for {_display_team_name(team)} in {season}.")
+            else:
+                _render_fixtures_like_table(match_log)
+
+        # --- Shots match log ---
+        with _ml_tabs[1]:
+            _ml_shots_against = st.toggle("Against", key="ml_shots_against",
+                                          help="Show opponent shot stats for each match")
+            _ml_shots = hdb.fetch_team_match_log_shots(
+                db, team, season, competition=competition, against=_ml_shots_against)
+            if _ml_shots.empty:
+                st.info("No shot data available.")
+            else:
+                _ml_shots["Opponent"] = _ml_shots["Opponent"].map(_display_team_name)
+                _render_sticky_col_table(_ml_shots)
+
+        # --- Passing match log ---
+        with _ml_tabs[2]:
+            _ml_pass_against = st.toggle("Against", key="ml_passing_against",
+                                         help="Show opponent passing stats for each match")
+            _ml_passing = hdb.fetch_team_match_log_passing(
+                db, team, season, competition=competition, against=_ml_pass_against)
+            if _ml_passing.empty:
+                st.info("No passing data available.")
+            else:
+                _ml_passing["Opponent"] = _ml_passing["Opponent"].map(_display_team_name)
+                _render_sticky_col_table(_ml_passing)
+
+        # --- Touches match log ---
+        with _ml_tabs[3]:
+            _ml_touch_against = st.toggle("Against", key="ml_touches_against",
+                                          help="Show opponent touch stats for each match")
+            _ml_touches = hdb.fetch_team_match_log_touches(
+                db, team, season, competition=competition, against=_ml_touch_against)
+            if _ml_touches.empty:
+                st.info("No touch data available.")
+            else:
+                _ml_touches["Opponent"] = _ml_touches["Opponent"].map(_display_team_name)
+                _render_sticky_col_table(_ml_touches)
+
+        # --- Team Style match log ---
+        with _ml_tabs[4]:
+            _ml_style_against = st.toggle("Against", key="ml_style_against",
+                                          help="Show opponent Team Style stats for each match")
+            _ml_style = hdb.fetch_team_match_log_team_style(
+                db, team, season, competition=competition, against=_ml_style_against)
+            if _ml_style.empty:
+                st.info("No Team Style data available.")
+            else:
+                _ml_style["Opponent"] = _ml_style["Opponent"].map(_display_team_name)
+                _render_sticky_col_table(_ml_style)
+
+        # Shooting table - season-cumulative per-player shooting stats drawn
+        # from fm_scoring (Shots, Goals, NPxG, PS-xG) and the shots table
+        # (body part counts). Placed between Match Log and Possession as
+        # requested. Custom HTML table (not st.dataframe) because the G-NPxG
+        # column needs per-cell text color (dark green > 0, dark red < 0).
+        st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
+        st.subheader("Shooting")
+        shooting_stats = hdb.fetch_team_season_shooting(db, team, season, competition=competition)
+        if shooting_stats.empty:
+            st.info(f"No shooting stats saved yet for {_display_team_name(team)} in {season}.")
         else:
-            if show_per90:
-                category_df = _convert_to_per90(category_df, minutes_by_player)
-            # 'Team Total' is split out and rendered as its own fixed,
-            # darker-shaded footer row (see _render_pinned_team_total_row())
-            # rather than left inside this st.dataframe - native grid sort
-            # has no concept of "pin this one row", so leaving Team Total
-            # in would let it get shuffled into the middle of the table on
-            # a descending sort instead of staying put at the bottom.
-            sortable_df, total_row = _split_team_total_row(category_df)
-            st.dataframe(sortable_df, use_container_width=False, hide_index=True,
-                         height=_no_scroll_height(sortable_df))
-            # decimal_cols passed unconditionally for all 4 categories - a
-            # no-op for the 3 that don't have an xG Buildup column at all,
-            # and correct for Passing, which now does (see history_db.
-            # _PASSING_COLUMNS / _DECIMAL_STAT_COLUMNS).
-            _render_pinned_team_total_row(sortable_df.columns, total_row,
-                                           decimal_cols=("xG Buildup", "xT", "xT Carry", "xT Received"))
+            _render_shooting_table(shooting_stats, team_for_player_links=team)
 
-    # Playing Time - the season-cumulative FM Plus/Minus table (Goals/Shots/
-    # xG For and Against, totaled for exactly the minutes each player was on
-    # the pitch, plus derived Goal Difference/xG Difference columns and
-    # their Per-90 versions) - see history_db.fetch_team_season_plus_minus().
-    # Placed last (after Defensive Action Locations) per request, rather
-    # than alongside General Stats near the top.
-    st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
-    st.subheader("Playing Time")
-    plus_minus_stats = hdb.fetch_team_season_plus_minus(db, team, season, competition=competition)
-    if plus_minus_stats.empty:
-        st.info(f"No plus/minus stats saved yet for {_display_team_name(team)} in {season}.")
-    else:
-        _render_playing_time_table(plus_minus_stats)
+        # The remaining match-report Player Stats categories (see the match
+        # detail view's own mt_players tab), season-cumulative the same way
+        # General Stats above is - one table per category (not a home/away
+        # split, since this whole page is already scoped to one team), each
+        # simply summed across every match this team's played this season via
+        # history_db._fetch_team_season_category_table(). Plain st.dataframe
+        # (no merged/grouped header) since none of these were asked to grow
+        # extra column groups the way General Stats was.
+        #
+        # Each table gets its OWN independent Per 90 toggle (rather than one
+        # shared toggle for all 4) - a separate widget key per category means
+        # Streamlit tracks each one's on/off state completely separately, so
+        # switching e.g. Passing to Per 90 has no effect on Possession's own
+        # toggle. All 4 share the same 'Minutes' column General Stats already
+        # computed above (Player -> Minutes, including its own 'Team Total'
+        # entry) rather than re-deriving minutes per table - see
+        # _convert_to_per90()'s own docstring.
+        minutes_by_player = (
+            dict(zip(scoring_stats["Player"], scoring_stats["Minutes"])) if not scoring_stats.empty else {}
+        )
 
-    # ── Team Shot Map ──────────────────────────────────────────────────
-    st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
-    st.subheader("Shot Map")
+        _SEASON_CATEGORY_FETCHERS = [
+            ("Possession", hdb.fetch_team_season_possession),
+            ("Passing", hdb.fetch_team_season_passing),
+            ("Defensive Actions", hdb.fetch_team_season_defensive_actions),
+            ("Defensive Action Locations", hdb.fetch_team_season_defensive_locations),
+        ]
+        for title, fetcher in _SEASON_CATEGORY_FETCHERS:
+            st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
+            header_col, toggle_col = st.columns([5, 1])
+            with header_col:
+                st.subheader(title)
+            with toggle_col:
+                show_per90 = st.toggle(
+                    "Per 90",
+                    key=f"team_page_per90_{title}",
+                    help=f"Converts the {title} table into (stat / Minutes) × 90 rates "
+                         "instead of season totals.",
+                )
+            category_df = fetcher(db, team, season, competition=competition)
+            if category_df.empty:
+                st.info(f"No {title.lower()} stats saved yet for {_display_team_name(team)} in {season}.")
+            else:
+                if show_per90:
+                    category_df = _convert_to_per90(category_df, minutes_by_player)
+                # 'Team Total' is split out and rendered as its own fixed,
+                # darker-shaded footer row (see _render_pinned_team_total_row())
+                # rather than left inside this st.dataframe - native grid sort
+                # has no concept of "pin this one row", so leaving Team Total
+                # in would let it get shuffled into the middle of the table on
+                # a descending sort instead of staying put at the bottom.
+                sortable_df, total_row = _split_team_total_row(category_df)
+                st.dataframe(sortable_df, use_container_width=False, hide_index=True,
+                             height=_no_scroll_height(sortable_df))
+                # decimal_cols passed unconditionally for all 4 categories - a
+                # no-op for the 3 that don't have an xG Buildup column at all,
+                # and correct for Passing, which now does (see history_db.
+                # _PASSING_COLUMNS / _DECIMAL_STAT_COLUMNS).
+                _render_pinned_team_total_row(sortable_df.columns, total_row,
+                                               decimal_cols=("xG Buildup", "xT", "xT Carry", "xT Received"))
 
-    # Build ordered list of team's matches this season
-    _tm_match_ctx = hdb._team_match_context(db, team, season, competition)
-    if _tm_match_ctx:
-        _tm_n = len(_tm_match_ctx)
-
-        # Match range slider
-        if _tm_n > 1:
-            _tm_range = st.slider(
-                "Match Range", 1, _tm_n, (1, _tm_n),
-                key="team_page_shotmap_range",
-            )
-            _tm_start, _tm_end = _tm_range[0] - 1, _tm_range[1]
+        # Playing Time - the season-cumulative FM Plus/Minus table (Goals/Shots/
+        # xG For and Against, totaled for exactly the minutes each player was on
+        # the pitch, plus derived Goal Difference/xG Difference columns and
+        # their Per-90 versions) - see history_db.fetch_team_season_plus_minus().
+        # Placed last (after Defensive Action Locations) per request, rather
+        # than alongside General Stats near the top.
+        st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
+        st.subheader("Playing Time")
+        plus_minus_stats = hdb.fetch_team_season_plus_minus(db, team, season, competition=competition)
+        if plus_minus_stats.empty:
+            st.info(f"No plus/minus stats saved yet for {_display_team_name(team)} in {season}.")
         else:
-            _tm_start, _tm_end = 0, 1
+            _render_playing_time_table(plus_minus_stats)
 
-        _tm_selected_ids = {r["match_id"] for r in _tm_match_ctx[_tm_start:_tm_end]}
+    with _team_tab_shotmap:
 
-        # Situation filter
-        _tm_sit_col, _tm_toggle_col, _tm_spacer = st.columns([2, 1, 4])
-        with _tm_sit_col:
-            _tm_situation = st.selectbox(
-                "Filter", ["All Shots", "Open Play", "Set Piece"],
-                key="team_page_shotmap_situation",
-            )
-        with _tm_toggle_col:
-            _tm_against = st.toggle("Against", key="team_page_shotmap_against",
-                                     help="Show opponent shots against this team")
+        # Build ordered list of team's matches this season
+        _tm_match_ctx = hdb._team_match_context(db, team, season, competition)
+        if _tm_match_ctx:
+            _tm_n = len(_tm_match_ctx)
 
-        # Fetch shots
-        team_shots = hdb.fetch_shots(db, team=team)
-        team_shots = team_shots[team_shots["match_id"].astype(str).isin(_tm_selected_ids)]
-        team_shots = team_shots[team_shots["outcome"] != "Own Goal"]
+            # Match range slider
+            if _tm_n > 1:
+                _tm_range = st.slider(
+                    "Match Range", 1, _tm_n, (1, _tm_n),
+                    key="team_page_shotmap_range",
+                )
+                _tm_start, _tm_end = _tm_range[0] - 1, _tm_range[1]
+            else:
+                _tm_start, _tm_end = 0, 1
 
-        if _tm_against:
-            # For "against": get all shots in these matches NOT by this team
-            all_match_shots = hdb.fetch_shots(db)
-            all_match_shots = all_match_shots[
-                all_match_shots["match_id"].astype(str).isin(_tm_selected_ids)
-            ]
-            team_shots = all_match_shots[
-                (all_match_shots["team"] != team) &
-                (all_match_shots["outcome"] != "Own Goal")
-            ]
+            _tm_selected_ids = {r["match_id"] for r in _tm_match_ctx[_tm_start:_tm_end]}
 
-        if _tm_situation == "Open Play":
-            team_shots = team_shots[~team_shots["situation"].isin(
-                {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece", "Penalty"})]
-        elif _tm_situation == "Set Piece":
-            team_shots = team_shots[team_shots["situation"].isin(
-                {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece"})]
+            # Situation filter
+            _tm_sit_col, _tm_toggle_col, _tm_spacer = st.columns([2, 1, 4])
+            with _tm_sit_col:
+                _tm_situation = st.selectbox(
+                    "Filter", ["All Shots", "Open Play", "Set Piece"],
+                    key="team_page_shotmap_situation",
+                )
+            with _tm_toggle_col:
+                _tm_against = st.toggle("Against", key="team_page_shotmap_against",
+                                         help="Show opponent shots against this team")
 
-        if team_shots.empty:
-            st.info("No shots found for the selected filters.")
-        else:
-            n_shots = len(team_shots)
-            n_goals = int((team_shots["outcome"] == "Goal").sum())
-            total_xg = team_shots["xg"].sum()
-            on_target = int(team_shots["on_target"].fillna(0).astype(int).sum())
+            # Fetch shots
+            team_shots = hdb.fetch_shots(db, team=team)
+            team_shots = team_shots[team_shots["match_id"].astype(str).isin(_tm_selected_ids)]
+            team_shots = team_shots[team_shots["outcome"] != "Own Goal"]
 
-            _tm_stat_items = [
-                (f"{n_shots} Shots", TITLE_COLOR),
-                (f"{n_goals} Goals", "#2e7d32"),
-                (f"{total_xg:.2f} xG", TITLE_COLOR),
-                (f"{on_target} On Target", TITLE_COLOR),
-            ]
-
-            _tm_title = _display_team_name(team) if not _tm_against else f"vs {_display_team_name(team)}"
-            _tm_subtitle = season
-            if _tm_n > 1 and (_tm_start > 0 or _tm_end < _tm_n):
-                _tm_subtitle += f" (matches {_tm_start + 1}-{_tm_end})"
             if _tm_against:
-                _tm_subtitle += " (Against)"
+                # For "against": get all shots in these matches NOT by this team
+                all_match_shots = hdb.fetch_shots(db)
+                all_match_shots = all_match_shots[
+                    all_match_shots["match_id"].astype(str).isin(_tm_selected_ids)
+                ]
+                team_shots = all_match_shots[
+                    (all_match_shots["team"] != team) &
+                    (all_match_shots["outcome"] != "Own Goal")
+                ]
 
-            fig = plot_shot_map(
-                team_shots, _tm_title, subtitle=_tm_subtitle,
-                stat_items=_tm_stat_items, team_name=team,
-                competition=competition,
-            )
-            png_buf = io.BytesIO()
-            fig.savefig(png_buf, format="png", dpi=220, facecolor=fig.get_facecolor())
-            png_buf.seek(0)
-            st.image(png_buf, width=520)
+            if _tm_situation == "Open Play":
+                team_shots = team_shots[~team_shots["situation"].isin(
+                    {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece", "Penalty"})]
+            elif _tm_situation == "Set Piece":
+                team_shots = team_shots[team_shots["situation"].isin(
+                    {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece"})]
 
-            dl_buf = io.BytesIO()
-            fig.savefig(dl_buf, format="png", dpi=300, facecolor=fig.get_facecolor())
-            dl_buf.seek(0)
-            st.download_button(
-                label="Download Shot Map (PNG)",
-                data=dl_buf,
-                file_name=f"{team.replace(' ', '_')}_shot_map.png",
-                mime="image/png",
-                key="team_page_shotmap_download",
-            )
-            plt.close(fig)
-    else:
-        st.info("No matches found for this team/season.")
+            if team_shots.empty:
+                st.info("No shots found for the selected filters.")
+            else:
+                n_shots = len(team_shots)
+                n_goals = int((team_shots["outcome"] == "Goal").sum())
+                total_xg = team_shots["xg"].sum()
+                on_target = int(team_shots["on_target"].fillna(0).astype(int).sum())
+
+                _tm_stat_items = [
+                    (f"{n_shots} Shots", TITLE_COLOR),
+                    (f"{n_goals} Goals", "#2e7d32"),
+                    (f"{total_xg:.2f} xG", TITLE_COLOR),
+                    (f"{on_target} On Target", TITLE_COLOR),
+                ]
+
+                _tm_title = _display_team_name(team) if not _tm_against else f"vs {_display_team_name(team)}"
+                _tm_subtitle = season
+                if _tm_n > 1 and (_tm_start > 0 or _tm_end < _tm_n):
+                    _tm_subtitle += f" (matches {_tm_start + 1}-{_tm_end})"
+                if _tm_against:
+                    _tm_subtitle += " (Against)"
+
+                fig = plot_shot_map(
+                    team_shots, _tm_title, subtitle=_tm_subtitle,
+                    stat_items=_tm_stat_items, team_name=team,
+                    competition=competition,
+                )
+                png_buf = io.BytesIO()
+                fig.savefig(png_buf, format="png", dpi=220, facecolor=fig.get_facecolor())
+                png_buf.seek(0)
+                st.image(png_buf, width=520)
+
+                dl_buf = io.BytesIO()
+                fig.savefig(dl_buf, format="png", dpi=300, facecolor=fig.get_facecolor())
+                dl_buf.seek(0)
+                st.download_button(
+                    label="Download Shot Map (PNG)",
+                    data=dl_buf,
+                    file_name=f"{team.replace(' ', '_')}_shot_map.png",
+                    mime="image/png",
+                    key="team_page_shotmap_download",
+                )
+                plt.close(fig)
+        else:
+            st.info("No matches found for this team/season.")
 
 
 # The main dashboard's own top-level tabs - see _render_dash_tab_bar() just
