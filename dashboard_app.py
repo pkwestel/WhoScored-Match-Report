@@ -3658,7 +3658,10 @@ def _render_team_page(db, team, season=None):
             # Fetch shots
             team_shots = hdb.fetch_shots(db, team=team)
             team_shots = team_shots[team_shots["match_id"].astype(str).isin(_tm_selected_ids)]
-            team_shots = team_shots[team_shots["outcome"] != "Own Goal"]
+            team_shots = team_shots[
+                (team_shots["outcome"] != "Own Goal") &
+                (team_shots["situation"] != "Penalty")
+            ]
 
             if _tm_against:
                 # For "against": get all shots in these matches NOT by this team
@@ -3668,12 +3671,13 @@ def _render_team_page(db, team, season=None):
                 ]
                 team_shots = all_match_shots[
                     (all_match_shots["team"] != team) &
-                    (all_match_shots["outcome"] != "Own Goal")
+                    (all_match_shots["outcome"] != "Own Goal") &
+                    (all_match_shots["situation"] != "Penalty")
                 ]
 
             if _tm_situation == "Open Play":
                 team_shots = team_shots[~team_shots["situation"].isin(
-                    {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece", "Penalty"})]
+                    {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece"})]
             elif _tm_situation == "Set Piece":
                 team_shots = team_shots[team_shots["situation"].isin(
                     {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece"})]
