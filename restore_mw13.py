@@ -61,9 +61,10 @@ def main():
     match_ids = [m[0] for m in matches]
     placeholders = ','.join(['%s'] * len(match_ids))
 
-    # Tables to restore (order matters — matches first, then child tables)
-    tables = [
-        "matches",
+    # Tables to restore — delete child tables first (foreign keys reference
+    # matches), then matches.  Insert in reverse order: matches first, then
+    # child tables.
+    child_tables = [
         "team_match_stats",
         "player_match_stats",
         "shots",
@@ -71,6 +72,7 @@ def main():
         "touches",
         "carries",
     ]
+    tables = ["matches"] + child_tables
 
     # Connect to production
     print("\nConnecting to production...")
@@ -78,6 +80,14 @@ def main():
     new_cur = new_conn.cursor()
 
     try:
+        # Delete child tables first to avoid foreign key violations
+        for table in child_tables:
+            new_cur.execute(f"DELETE FROM {table} WHERE match_id IN ({placeholders})", match_ids)
+            print(f"  {table}: deleted {new_cur.rowcount} old rows")
+        new_cur.execute(f"DELETE FROM matches WHERE match_id IN ({placeholders})", match_ids)
+        print(f"  matches: deleted {new_cur.rowcount} old rows")
+
+        # Insert matches first (parent), then child tables
         for table in tables:
             # Get column names from restored branch
             old_cur.execute(f"SELECT * FROM {table} WHERE match_id IN ({placeholders}) LIMIT 0", match_ids)
@@ -89,16 +99,12 @@ def main():
             old_cur.execute(f"SELECT {col_list} FROM {table} WHERE match_id IN ({placeholders})", match_ids)
             rows = old_cur.fetchall()
 
-            # Delete any partial data in production
-            new_cur.execute(f"DELETE FROM {table} WHERE match_id IN ({placeholders})", match_ids)
-            deleted = new_cur.rowcount
-
             # Insert restored rows
             if rows:
                 for row in rows:
                     new_cur.execute(f"INSERT INTO {table} ({col_list}) VALUES ({col_placeholders})", row)
 
-            print(f"  {table}: deleted {deleted} old rows, inserted {len(rows)} restored rows")
+            print(f"  {table}: inserted {len(rows)} restored rows")
 
         new_conn.commit()
         print("\nDone! Matchweek 13 data has been restored to production.")
