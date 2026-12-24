@@ -11,6 +11,7 @@ JSON file, shows you what's in the file, and only saves after you confirm.
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 
@@ -52,8 +53,19 @@ def main():
         if not ws_url:
             break
         fm_url = input("FotMob URL: ").strip()
-        path = input("Path to the saved JSON file (you can drag the file into this window): ")
+        print("\nNow go to Chrome: right-click the matchDetails row -> Copy -> Copy response.")
+        path = input("Then come back here and press Enter (or drag in a saved .json file): ")
         path = path.strip().strip("'\"").replace("\\ ", " ")
+        if not path:
+            # Read what was just copied in Chrome straight off the clipboard.
+            clip = subprocess.run(["pbpaste"], capture_output=True, text=True).stdout
+            if not clip.strip().startswith("{"):
+                print("NOT SAVED: the clipboard doesn't hold match data - copy the "
+                      "response in Chrome again, right before pressing Enter.")
+                continue
+            path = os.path.join(tempfile.mkdtemp(prefix="fotmob_clip_"), "fotmob.json")
+            with open(path, "w") as f:
+                f.write(clip)
 
         try:
             match_id = fr.extract_match_id(fm_url)
