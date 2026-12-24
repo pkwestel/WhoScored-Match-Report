@@ -721,3 +721,194 @@ def plot_touch_map(touches_df, player_name, player_team=None, home_name=None, aw
                   fontname=PASS_MAP_FONT, ha="center", va="center")
 
     return fig
+
+
+# ── Shot map ─────────────────────────────────────────────────────────
+# Color palette for shot outcomes - Goal pops with green, the rest use
+# muted tones so goals dominate the visual.
+SHOT_OUTCOME_COLORS = {
+    "Goal":       "#2e7d32",   # strong green
+    "Saved":      "#f9a825",   # amber/yellow
+    "Off Target": "#e53935",   # red
+    "Blocked":    "#1565c0",   # blue
+    "Hit Post":   "#6a1b9a",   # purple
+}
+SHOT_OUTCOME_DEFAULT_COLOR = "#888888"  # fallback for unlabeled outcomes
+
+# FotMob situation values classified as set pieces for the black-ring treatment.
+_SHOT_MAP_SET_PIECE_SITUATIONS = {
+    "SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece",
+}
+
+
+def _draw_half_pitch(ax):
+    """
+    Draw the attacking half (goal on the right) on *ax* in real metres.
+    Horizontal layout: x-axis = pitch length (52.5 m visible), y-axis = pitch width (68 m).
+    """
+    length, width = PITCH_LEN_M, PITCH_WID_M
+    half = length / 2.0  # 52.5
+    lc, lw = PITCH_LINE_COLOR, PITCH_LINE_WIDTH
+
+    ax.set_facecolor(MAIN_BG)
+
+    # Alternating vertical stripes (along the length)
+    n_stripes = N_PITCH_STRIPES // 2
+    stripe_w = half / n_stripes
+    for i in range(n_stripes):
+        color = PITCH_LIGHT if i % 2 == 0 else PITCH_DARK
+        ax.add_patch(Rectangle((i * stripe_w, 0), stripe_w, width,
+                                color=color, lw=0, zorder=0))
+
+    # Boundary
+    ax.add_patch(Rectangle((0, 0), half, width, fill=False, color=lc, lw=lw, zorder=1))
+
+    center_y = width / 2.0
+
+    # Center circle arc (the half visible in the attacking half)
+    ax.add_patch(Arc((0, center_y), 18.3, 18.3, angle=0,
+                      theta1=-90, theta2=90, color=lc, lw=lw, zorder=1))
+
+    # Penalty box
+    box_half = 20.16
+    ax.add_patch(Rectangle((half - 16.5, center_y - box_half), 16.5, box_half * 2,
+                            fill=False, color=lc, lw=lw, zorder=1))
+    # 6-yard box
+    six_half = 9.16
+    ax.add_patch(Rectangle((half - 5.5, center_y - six_half), 5.5, six_half * 2,
+                            fill=False, color=lc, lw=lw, zorder=1))
+    # Penalty spot
+    ax.add_patch(plt.Circle((half - 11, center_y), 0.35, color=lc, zorder=1))
+    # Penalty arc (D)
+    ax.add_patch(Arc((half - 11, center_y), 18.3, 18.3, angle=0,
+                      theta1=127, theta2=233, color=lc, lw=lw, zorder=1))
+    # Goal
+    ax.add_patch(Rectangle((half, center_y - 3.66), 2, 7.32,
+                            fill=False, color=lc, lw=lw, zorder=1))
+
+    # Watermark
+    watermark_x = half * 0.45
+    watermark_y = center_y
+    wtxt = ax.text(watermark_x, watermark_y, "@pkwestel", ha="center", va="center",
+                    color=PITCH_DARK, fontsize=20, fontweight="bold", alpha=1.0, zorder=1.5)
+    wtxt.set_path_effects([path_effects.withStroke(linewidth=1.8, foreground=PITCH_DARK)])
+
+    pad = PITCH_PAD_M
+    ax.set_xlim(-pad, half + pad + 2.5)   # extra 2.5 for the goal posts
+    ax.set_ylim(-pad, width + pad)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+
+def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
+                   team_name=None, competition=None):
+    """
+    Half-pitch shot map.
+
+    shots_df needs columns: x, y (0-100 normalized, attacking direction),
+    xg (float), outcome (Goal/Saved/Off Target/Blocked/Hit Post),
+    body_part (Head/Left Foot/Right Foot/Other), situation (FotMob situation string).
+
+    Marker shape: square for foot shots, triangle for headers.
+    Marker size: proportional to xG.
+    Black edge ring on set-piece shots.
+    Color: by outcome.
+    """
+    length, width = PITCH_LEN_M, PITCH_WID_M
+    half = length / 2.0
+    pad = PITCH_PAD_M
+
+    # Figure sizing — horizontal half-pitch
+    pitch_w_in = 9.0  # inches for the half pitch
+    aspect = (width + 2 * pad) / (half + pad + 2.5)
+    pitch_h_in = pitch_w_in * aspect
+
+    top_pad_in = _TITLE_TOP_PAD_IN
+    bottom_pad_in = 1.0  # legend + stat line
+    fig_h = pitch_h_in + top_pad_in + bottom_pad_in
+    fig_w = pitch_w_in
+
+    fig = plt.figure(figsize=(fig_w, fig_h))
+    fig.patch.set_facecolor(MAIN_BG)
+
+    bottom_frac = bottom_pad_in / fig_h
+    axes_h_frac = pitch_h_in / fig_h
+    ax = fig.add_axes([0.03, bottom_frac, 0.94, axes_h_frac])
+    _draw_half_pitch(ax)
+
+    # Logos
+    _draw_corner_logo(fig, fig_w, fig_h, _load_logo(LOGO_PATH), side="left")
+    if _is_man_utd(team_name):
+        _draw_corner_logo(fig, fig_w, fig_h, _load_logo(MANU_LOGO_PATH), side="right")
+
+    # Plot each shot
+    for _, shot in shots_df.iterrows():
+        # Convert normalized coords to metres on the half-pitch
+        # x: 0-100 along full pitch length; we subtract 50 to get 0-50 range for attacking half
+        raw_x = float(shot.get("x", 0) or 0)
+        raw_y = float(shot.get("y", 0) or 0)
+        xg = float(shot.get("xg", 0) or 0)
+
+        # Map to half-pitch coordinates
+        plot_x = (raw_x - 50) / 50.0 * half  # 0 at halfway, half at goal line
+        plot_y = (100.0 - raw_y) / 100.0 * width  # flip y same as _to_m_y
+
+        # Clamp to visible area
+        plot_x = max(0, min(half, plot_x))
+        plot_y = max(0, min(width, plot_y))
+
+        # Size from xG (min 60, max 450 marker area)
+        size = max(60, min(450, xg * 550 + 40))
+
+        # Color from outcome
+        outcome = shot.get("outcome", "")
+        color = SHOT_OUTCOME_COLORS.get(outcome, SHOT_OUTCOME_DEFAULT_COLOR)
+
+        # Edge: black ring for set pieces, thin white otherwise
+        situation = shot.get("situation", "")
+        is_set_piece = situation in _SHOT_MAP_SET_PIECE_SITUATIONS
+        edge_color = "#000000" if is_set_piece else "white"
+        edge_width = 2.0 if is_set_piece else 0.8
+
+        # Shape: triangle for headers, square for everything else
+        body_part = shot.get("body_part", "")
+        marker = "^" if body_part == "Head" else "s"
+
+        ax.scatter(plot_x, plot_y, s=size, c=color, marker=marker,
+                   edgecolors=edge_color, linewidths=edge_width,
+                   zorder=3, alpha=0.9)
+
+    # Title block
+    _draw_title_block(fig, fig_h, title, team_name, None, None,
+                       subtitle, "Shot Map", None, competition)
+
+    # Legend — outcome colors + shape key + set piece ring
+    legend_y = (bottom_pad_in * 0.62) / fig_h
+    legend_items = list(SHOT_OUTCOME_COLORS.items())
+    n = len(legend_items)
+    for i, (label, color) in enumerate(legend_items):
+        x_pos = (i + 0.5) / (n + 2)   # leave room for shape/ring keys
+        fig.text(x_pos, legend_y, "■", color=color, fontsize=14,
+                  fontname=PASS_MAP_FONT, ha="center", va="center")
+        fig.text(x_pos, legend_y - 0.035, label, color=TITLE_COLOR, fontsize=8,
+                  fontname=PASS_MAP_FONT, ha="center", va="center")
+
+    # Shape key: square = foot, triangle = header
+    shape_x = (n + 0.5) / (n + 2)
+    fig.text(shape_x, legend_y, "■ = Foot  ▲ = Header", color=TITLE_COLOR, fontsize=8.5,
+              fontname=PASS_MAP_FONT, ha="center", va="center")
+    # Set piece ring key
+    ring_x = (n + 1.5) / (n + 2)
+    fig.text(ring_x, legend_y, "Black ring = Set Piece", color=TITLE_COLOR, fontsize=8.5,
+              fontname=PASS_MAP_FONT, ha="center", va="center")
+
+    # Stat line
+    if stat_items:
+        stats_y = (bottom_pad_in * 0.18) / fig_h
+        n_stats = len(stat_items)
+        for i, (text, color) in enumerate(stat_items):
+            x = (i + 0.5) / n_stats
+            fig.text(x, stats_y, text, color=color, fontsize=11.5, fontweight="bold",
+                      fontname=PASS_MAP_FONT, ha="center", va="center")
+
+    return fig

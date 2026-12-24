@@ -57,7 +57,7 @@ import pandas as pd
 import streamlit as st
 
 import history_db as hdb
-from pitch_viz import (plot_pass_map, plot_carry_map, plot_touch_map,
+from pitch_viz import (plot_pass_map, plot_carry_map, plot_touch_map, plot_shot_map,
                        PASS_CATEGORY_COLORS, CARRY_CATEGORY_COLORS, TITLE_COLOR,
                        HOME_TEAM_COLOR, AWAY_TEAM_COLOR)
 from app_logo import logo_img_tag
@@ -3586,6 +3586,107 @@ def _render_team_page(db, team, season=None):
     else:
         _render_playing_time_table(plus_minus_stats)
 
+    # ── Team Shot Map ──────────────────────────────────────────────────
+    st.markdown("<div style='height:1.6em;'></div>", unsafe_allow_html=True)
+    st.subheader("Shot Map")
+
+    # Build ordered list of team's matches this season
+    _tm_match_ctx = hdb._team_match_context(db, team, season, competition)
+    if _tm_match_ctx:
+        _tm_n = len(_tm_match_ctx)
+
+        # Match range slider
+        if _tm_n > 1:
+            _tm_range = st.slider(
+                "Match Range", 1, _tm_n, (1, _tm_n),
+                key="team_page_shotmap_range",
+            )
+            _tm_start, _tm_end = _tm_range[0] - 1, _tm_range[1]
+        else:
+            _tm_start, _tm_end = 0, 1
+
+        _tm_selected_ids = {r["match_id"] for r in _tm_match_ctx[_tm_start:_tm_end]}
+
+        # Situation filter
+        _tm_sit_col, _tm_toggle_col, _tm_spacer = st.columns([2, 1, 4])
+        with _tm_sit_col:
+            _tm_situation = st.selectbox(
+                "Filter", ["All Shots", "Open Play", "Set Piece"],
+                key="team_page_shotmap_situation",
+            )
+        with _tm_toggle_col:
+            _tm_against = st.toggle("Against", key="team_page_shotmap_against",
+                                     help="Show opponent shots against this team")
+
+        # Fetch shots
+        team_shots = hdb.fetch_shots(db, team=team)
+        team_shots = team_shots[team_shots["match_id"].astype(str).isin(_tm_selected_ids)]
+        team_shots = team_shots[team_shots["outcome"] != "Own Goal"]
+
+        if _tm_against:
+            # For "against": get all shots in these matches NOT by this team
+            all_match_shots = hdb.fetch_shots(db)
+            all_match_shots = all_match_shots[
+                all_match_shots["match_id"].astype(str).isin(_tm_selected_ids)
+            ]
+            team_shots = all_match_shots[
+                (all_match_shots["team"] != team) &
+                (all_match_shots["outcome"] != "Own Goal")
+            ]
+
+        if _tm_situation == "Open Play":
+            team_shots = team_shots[~team_shots["situation"].isin(
+                {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece", "Penalty"})]
+        elif _tm_situation == "Set Piece":
+            team_shots = team_shots[team_shots["situation"].isin(
+                {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece"})]
+
+        if team_shots.empty:
+            st.info("No shots found for the selected filters.")
+        else:
+            n_shots = len(team_shots)
+            n_goals = int((team_shots["outcome"] == "Goal").sum())
+            total_xg = team_shots["xg"].sum()
+            on_target = int(team_shots["on_target"].fillna(0).astype(int).sum())
+
+            _tm_stat_items = [
+                (f"{n_shots} Shots", TITLE_COLOR),
+                (f"{n_goals} Goals", "#2e7d32"),
+                (f"{total_xg:.2f} xG", TITLE_COLOR),
+                (f"{on_target} On Target", TITLE_COLOR),
+            ]
+
+            _tm_title = _display_team_name(team) if not _tm_against else f"vs {_display_team_name(team)}"
+            _tm_subtitle = season
+            if _tm_n > 1 and (_tm_start > 0 or _tm_end < _tm_n):
+                _tm_subtitle += f" (matches {_tm_start + 1}-{_tm_end})"
+            if _tm_against:
+                _tm_subtitle += " (Against)"
+
+            fig = plot_shot_map(
+                team_shots, _tm_title, subtitle=_tm_subtitle,
+                stat_items=_tm_stat_items, team_name=team,
+                competition=competition,
+            )
+            png_buf = io.BytesIO()
+            fig.savefig(png_buf, format="png", dpi=220, facecolor=fig.get_facecolor())
+            png_buf.seek(0)
+            st.image(png_buf, width=520)
+
+            dl_buf = io.BytesIO()
+            fig.savefig(dl_buf, format="png", dpi=300, facecolor=fig.get_facecolor())
+            dl_buf.seek(0)
+            st.download_button(
+                label="Download Shot Map (PNG)",
+                data=dl_buf,
+                file_name=f"{team.replace(' ', '_')}_shot_map.png",
+                mime="image/png",
+                key="team_page_shotmap_download",
+            )
+            plt.close(fig)
+    else:
+        st.info("No matches found for this team/season.")
+
 
 # The main dashboard's own top-level tabs - see _render_dash_tab_bar() just
 # below for why these are drawn as a custom link-based tab bar instead of a
@@ -3807,7 +3908,7 @@ def _render_player_page(db, player, team):
     player_matches = hdb.fetch_player_matches(db, player, team, season, competition=comp_filter)
 
     # ── Top-level tabs ──
-    top_tabs = st.tabs(["Player Stats", "Match Log", "Pass Maps", "Passing Pairs"])
+    top_tabs = st.tabs(["Player Stats", "Match Log", "Shot Map", "Pass Maps", "Passing Pairs"])
 
     # ================================================================
     # TAB 1 — Player Stats (cumulative season totals across all seasons)
@@ -3974,9 +4075,120 @@ def _render_player_page(db, player, team):
                 _render_player_match_log_table(def_loc_log)
 
     # ================================================================
-    # TAB 3 — Pass Maps (existing content, unchanged)
+    # TAB 3 — Shot Map
     # ================================================================
     with top_tabs[2]:
+        # Season selector: individual seasons or "All Seasons" combined
+        _pp_shot_season_opts = ["All Seasons"] + all_seasons
+        _pp_shot_season = st.selectbox(
+            "Season", _pp_shot_season_opts,
+            index=_pp_shot_season_opts.index(season) if season in _pp_shot_season_opts else 0,
+            key="player_page_shotmap_season", label_visibility="collapsed",
+        )
+
+        # Resolve team/season combos for the selected season scope
+        if _pp_shot_season == "All Seasons":
+            _pp_shot_team_seasons = team_seasons
+        else:
+            _pp_shot_teams = season_to_teams.get(_pp_shot_season, [team])
+            _pp_shot_team_seasons = [{"team": t, "season": _pp_shot_season} for t in _pp_shot_teams]
+
+        # Gather all match_ids in scope, ordered by date
+        _pp_shot_match_ids = []
+        _pp_shot_match_labels = []
+        all_matches_df = hdb.fetch_matches(db)
+        if not all_matches_df.empty:
+            all_matches_df = all_matches_df.copy()
+            all_matches_df["_season"] = all_matches_df["match_date"].apply(hdb._season_label)
+            for ts in _pp_shot_team_seasons:
+                ts_team, ts_season = ts["team"], ts["season"]
+                pm = hdb.fetch_player_matches(db, player, ts_team, ts_season, competition=comp_filter)
+                for mid, mdate, mlabel in pm:
+                    if str(mid) not in [str(m) for m in _pp_shot_match_ids]:
+                        _pp_shot_match_ids.append(mid)
+                        _pp_shot_match_labels.append(mlabel)
+
+        if _pp_shot_match_ids:
+            # Match range slider
+            n_matches = len(_pp_shot_match_ids)
+            if n_matches > 1:
+                sm_range = st.slider(
+                    "Match Range", 1, n_matches, (1, n_matches),
+                    key="player_page_shotmap_range",
+                )
+                sm_start, sm_end = sm_range[0] - 1, sm_range[1]
+            else:
+                sm_start, sm_end = 0, 1
+
+            selected_match_ids = {str(m) for m in _pp_shot_match_ids[sm_start:sm_end]}
+
+            # Situation filter
+            sm_situation = st.selectbox(
+                "Filter", ["All Shots", "Open Play", "Set Piece"],
+                key="player_page_shotmap_situation",
+            )
+
+            # Fetch shots
+            player_shots = hdb.fetch_shots(db, player=player)
+            player_shots = player_shots[player_shots["match_id"].astype(str).isin(selected_match_ids)]
+            # Exclude own goals
+            player_shots = player_shots[player_shots["outcome"] != "Own Goal"]
+
+            if sm_situation == "Open Play":
+                player_shots = player_shots[~player_shots["situation"].isin(
+                    {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece", "Penalty"})]
+            elif sm_situation == "Set Piece":
+                player_shots = player_shots[player_shots["situation"].isin(
+                    {"SetPiece", "FromCorner", "FreeKick", "ThrowInSetPiece"})]
+
+            if player_shots.empty:
+                st.info("No shots found for the selected filters.")
+            else:
+                # Build stat items
+                n_shots = len(player_shots)
+                n_goals = int((player_shots["outcome"] == "Goal").sum())
+                total_xg = player_shots["xg"].sum()
+                on_target = int(player_shots["on_target"].fillna(0).astype(int).sum())
+
+                sm_stat_items = [
+                    (f"{n_shots} Shots", TITLE_COLOR),
+                    (f"{n_goals} Goals", "#2e7d32"),
+                    (f"{total_xg:.2f} xG", TITLE_COLOR),
+                    (f"{on_target} On Target", TITLE_COLOR),
+                ]
+
+                sm_subtitle = _pp_shot_season if _pp_shot_season != "All Seasons" else "All Seasons"
+                if n_matches > 1 and (sm_start > 0 or sm_end < n_matches):
+                    sm_subtitle += f" (matches {sm_start + 1}-{sm_end})"
+
+                fig = plot_shot_map(
+                    player_shots, player, subtitle=sm_subtitle,
+                    stat_items=sm_stat_items, team_name=team,
+                    competition=comp_filter if comp_filter else None,
+                )
+                png_buf = io.BytesIO()
+                fig.savefig(png_buf, format="png", dpi=220, facecolor=fig.get_facecolor())
+                png_buf.seek(0)
+                st.image(png_buf, width=520)
+
+                dl_buf = io.BytesIO()
+                fig.savefig(dl_buf, format="png", dpi=300, facecolor=fig.get_facecolor())
+                dl_buf.seek(0)
+                st.download_button(
+                    label="Download Shot Map (PNG)",
+                    data=dl_buf,
+                    file_name=f"{player.replace(' ', '_')}_shot_map.png",
+                    mime="image/png",
+                    key="player_page_shotmap_download",
+                )
+                plt.close(fig)
+        else:
+            st.info("No matches found for this player/season.")
+
+    # ================================================================
+    # TAB 4 — Pass Maps (existing content, unchanged)
+    # ================================================================
+    with top_tabs[3]:
         # Match selector for individual match views
         match_options = {"Full Season": None}
         for mid, mdate, mlabel in player_matches:
@@ -4237,9 +4449,9 @@ def _render_player_page(db, player, team):
                     plt.close(fig)
 
     # ================================================================
-    # TAB 4 — Passing Pairs (existing content, unchanged)
+    # TAB 5 — Passing Pairs (existing content, unchanged)
     # ================================================================
-    with top_tabs[3]:
+    with top_tabs[4]:
         # Match range selector for the Pairs section: "Full Season" or pick a
         # contiguous range via From/To dropdowns.
         pair_match_labels = [mlabel for _, _, mlabel in player_matches]
