@@ -66,22 +66,23 @@ class DriverContext:
         options.add_argument(
             "--disable-blink-features=AutomationControlled"
         )  # Hide automation indicators from websites
-        options.add_argument(
-            "--disable-extensions"
-        )  # Disable browser extensions for faster loading
-        options.add_argument(
-            "--disable-plugins"
-        )  # Disable plugins like Flash for faster loading
-        options.add_argument(
-            "--disable-images"
-        )  # Don't load images for faster page loading
 
+        if not self.track_network:
+            # Only strip features in headless mode where detection matters
+            # less - for network-tracking (non-headless) FotMob scrapes,
+            # keep the browser looking as normal as possible to avoid
+            # Cloudflare Turnstile detection.
+            options.add_argument("--disable-extensions")
+            options.add_argument("--disable-plugins")
+            options.add_argument("--disable-images")
 
-        # Add random user agent using fake-useragent library
-        ua = UserAgent()
-        options.add_argument(
-            f"--user-agent={ua.random}"
-        )  # Rotate user agent to avoid detection
+        # Only use a fake UA in headless mode - for non-headless (FotMob
+        # network tracking), let Chrome use its real default UA string so it
+        # matches the actual Chrome version.  Mismatched UA + Chrome version
+        # is a major Cloudflare Turnstile detection signal.
+        if not self.track_network:
+            ua = UserAgent()
+            options.add_argument(f"--user-agent={ua.random}")
 
         # Initialize the WebDriver using ChromeDriverManager for automatic driver management
         self.driver = webdriver.Chrome(
