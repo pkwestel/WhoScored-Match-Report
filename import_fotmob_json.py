@@ -98,6 +98,8 @@ def main():
             print(f"WhoScored link found in the database: {ws_url}")
         else:
             ws_url = input("No WhoScored link saved for this match - paste it here: ").strip()
+        if fm_url:
+            print(f"FotMob page to open in Chrome: {fm_url}")
         fm_url = fm_url or f"https://www.fotmob.com/matches/{mid}#{mid}"
 
         path = read_clipboard_until_valid()
