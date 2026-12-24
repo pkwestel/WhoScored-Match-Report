@@ -42,6 +42,20 @@ def load_fotmob_file(path, match_id):
     return content
 
 
+def lookup_urls(db_url, match_id):
+    """The WhoScored/FotMob links saved with this match the first time it was scraped."""
+    import history_db as hdb
+    db = hdb.get_db(db_url)
+    try:
+        row = db.execute("SELECT ws_url, fm_url FROM matches WHERE match_id = ?",
+                         (str(match_id),)).fetchone()
+    except Exception:
+        row = None
+    finally:
+        db.close()
+    return (row[0], row[1]) if row else (None, None)
+
+
 def main():
     db_url = os.environ.get("DATABASE_URL") or input(
         "Paste your PRODUCTION database connection string: ").strip()
@@ -49,10 +63,15 @@ def main():
 
     while True:
         print("\n" + "=" * 60)
-        ws_url = input("WhoScored URL (blank to quit): ").strip()
-        if not ws_url:
+        mid = input("FotMob match number, e.g. 5795543 (blank to quit): ").strip().lstrip("#")
+        if not mid:
             break
-        fm_url = input("FotMob URL: ").strip()
+        ws_url, fm_url = lookup_urls(db_url, mid)
+        if ws_url:
+            print(f"WhoScored link found in the database: {ws_url}")
+        else:
+            ws_url = input("No WhoScored link saved for this match - paste it here: ").strip()
+        fm_url = fm_url or f"https://www.fotmob.com/matches/{mid}#{mid}"
         print("\nNow go to Chrome: right-click the matchDetails row -> Copy -> Copy response.")
         path = input("Then come back here and press Enter (or drag in a saved .json file): ")
         path = path.strip().strip("'\"").replace("\\ ", " ")
