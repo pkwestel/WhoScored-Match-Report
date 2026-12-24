@@ -44,6 +44,7 @@ OUTCOME_RELABEL = {'Hit Post': 'Woodwork'}
 COMBINED_SHOTS_COLUMNS = [
     'Minute', 'Added Time', 'Player', 'Team', 'xG', 'PSxG', 'Outcome', 'Distance (yd)',
     'Body Part', 'Situation', 'SCA1_Player', 'SCA1_Action', 'SCA2_Player', 'SCA2_Action',
+    'X', 'Y',
 ]
 
 # WhoScored and FotMob don't always use the same name for the same club
@@ -302,7 +303,13 @@ def compute_combined_shots(sca_out, fm_shots_df):
         fm['_effective_minute'] = fm['Minute'].fillna(0) + fm['Added Time'].fillna(0)
         fm = fm.sort_values(['_norm_team', '_effective_minute']).copy()
         fm['_rank_in_team'] = fm.groupby('_norm_team').cumcount()
-        fm_for_merge = fm[fm_cols]
+        # Carry FotMob's shot coordinates through the merge (if present)
+        _fm_merge_cols = fm_cols[:]
+        if 'X' in fm.columns:
+            _fm_merge_cols.append('X')
+        if 'Y' in fm.columns:
+            _fm_merge_cols.append('Y')
+        fm_for_merge = fm[_fm_merge_cols]
     else:
         fm_for_merge = pd.DataFrame(columns=fm_cols)
 
@@ -325,6 +332,8 @@ def compute_combined_shots(sca_out, fm_shots_df):
         'SCA1_Action': merged['sca1_action'],
         'SCA2_Player': merged['sca2_player'],
         'SCA2_Action': merged['sca2_action'],
+        'X': merged['X'] if 'X' in merged.columns else None,
+        'Y': merged['Y'] if 'Y' in merged.columns else None,
     })
     return out[COMBINED_SHOTS_COLUMNS]
 
@@ -471,7 +480,7 @@ def build_combined_workbook(wb_ws, wb_fm, combined_shots, home_name=None, away_n
                               or sorted(combined_shots['Team'].dropna().unique()))
             row = 1
             for t in teams_for_sca:
-                t_shots = combined_shots[combined_shots['Team'] == t].drop(columns=['Team']).reset_index(drop=True)
+                t_shots = combined_shots[combined_shots['Team'] == t].drop(columns=['Team', 'X', 'Y'], errors='ignore').reset_index(drop=True)
                 row = wr.write_table(ws, t_shots, start_row=row, title=f'{t} - Shot Creating Actions') + 3
 
                 top3 = (t_shots[t_shots['Situation'] != 'Penalty'][['Minute', 'Player', 'xG']]
