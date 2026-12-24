@@ -33,11 +33,12 @@ def main():
     old_conn = psycopg2.connect(old_dsn)
     old_cur = old_conn.cursor()
 
-    # Find matchweek 13 matches
+    # Find the 2026-27 matchweek 13 matches by date range
     old_cur.execute("""
         SELECT match_id, home_team, away_team, match_date
         FROM matches
-        WHERE matchweek = '13'
+        WHERE match_date >= '2026-12-01'
+          AND match_date <= '2026-12-04'
         ORDER BY match_date
     """)
     matches = old_cur.fetchall()
