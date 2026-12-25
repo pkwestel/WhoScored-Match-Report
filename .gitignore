@@ -3,3 +3,6 @@
 *.xlsx
 __pycache__/
 *.pyc
+
+# Hand-saved FotMob match data (fotmob_manual_app.py) - your data, not code
+fotmob_saved/

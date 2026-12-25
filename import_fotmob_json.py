@@ -119,6 +119,9 @@ def main():
                 print("Skipped.")
                 continue
 
+            import fotmob_store
+            fotmob_store.save_copy(match_id, content)
+            fotmob_store.save_meta(match_id, ws_url, fm_url)
             report = batch_lib.run_combined_report(
                 ws_url, fm_url, tempfile.mkdtemp(prefix="fotmob_import_"),
                 status_cb=print, fm_json=content)
