@@ -23,6 +23,8 @@ import streamlit as st
 
 import batch_lib
 import fotmob_store as store
+import whoscored_report as wr
+from combined_report import canonical_team_name
 
 st.set_page_config(page_title="Manual FotMob Import", layout="wide")
 st.title("Manual FotMob Import")
@@ -40,6 +42,40 @@ competition = c2.selectbox("Competition", ["Premier League", "UEFA Champions Lea
 
 ss = st.session_state
 ss.setdefault("paste_n", 0)
+ss.setdefault("fixtures", [])
+
+with st.expander("WhoScored fixtures page (optional - finds each match's WhoScored link for you)",
+                 expanded=not ss.fixtures):
+    st.caption("Paste the same league fixtures page the batch runner uses and click Load. After that, "
+               "new matches get their WhoScored link filled in automatically from the teams in the "
+               "FotMob data. Matches already in the database don't need this.")
+    fx_url = st.text_input("WhoScored fixtures/results page URL", key="fx_url",
+                           placeholder="https://www.whoscored.com/Regions/252/Tournaments/2/Seasons/.../Fixtures")
+    fx_months = st.number_input("Months back from the month WhoScored shows first", 0, 12, 0,
+                                help="0 = the current month. 1 = also load last month, and so on.")
+    if st.button("Load matches from fixtures page", disabled=not fx_url.strip()):
+        found = []
+        try:
+            with st.status("Loading fixtures (a Chrome window will open)...") as status:
+                for back in range(int(fx_months) + 1):
+                    found += wr.get_fixture_urls(fx_url.strip(), only_finished=True,
+                                                 months_back=back, status_cb=status.write)
+                status.update(label="Fixtures loaded", state="complete")
+        except Exception as e:
+            st.error(f"Couldn't load the fixtures page: {e}")
+        seen = set()
+        ss.fixtures = [f for f in found if not (f["match_url"] in seen or seen.add(f["match_url"]))]
+    if ss.fixtures:
+        st.success(f"{len(ss.fixtures)} finished matches loaded.")
+
+
+def ws_link_from_fixtures(home, away):
+    """The WhoScored match link for home vs away, from the loaded fixtures page."""
+    h, a = canonical_team_name(home), canonical_team_name(away)
+    for f in ss.fixtures:
+        if canonical_team_name(f["home_name"]) == h and canonical_team_name(f["away_name"]) == a:
+            return f["match_url"]
+    return None
 
 
 def run_and_save(match_id, ws_url, fm_url, content, status_cb):
@@ -72,15 +108,6 @@ with tab_add:
         meta_ws, meta_fm = store.load_meta(mid)
         fm_url = store.fotmob_url_for(mid, db_fm or meta_fm)
 
-        ws_url = st.text_input(
-            "WhoScored link",
-            value=db_ws or meta_ws or "",
-            key=f"ws_{ss.paste_n}_{mid}",
-            help="Filled in automatically if this match is already in the database.",
-        ).strip()
-        if not ws_url:
-            st.warning("This match isn't in the database yet - paste its WhoScored match link above.")
-
         if os.path.exists(store.copy_path(mid)):
             st.info("You already have a saved FotMob copy of this match. You can re-run it from the "
                     "**Saved copies** tab without copying again, or paste a new copy below to replace it.")
@@ -106,6 +133,26 @@ with tab_add:
                            f"matchweek {s['matchweek'] or 'unknown'} · {s['shots']} shots")
             except store.FotMobPasteError as e:
                 st.error(str(e))
+
+        # WhoScored link: database -> kept copy -> fixtures page -> paste by hand.
+        default_ws, source = db_ws or meta_ws, "Found in the database."
+        if not default_ws and content is not None:
+            default_ws = ws_link_from_fixtures(s["home"], s["away"])
+            source = "Found on the loaded fixtures page." if default_ws else ""
+        ws_url = st.text_input(
+            "WhoScored link",
+            value=default_ws or "",
+            key=f"ws_{ss.paste_n}_{mid}_{default_ws or ''}",
+            help="Filled in automatically when the match is in the database or on the loaded "
+                 "fixtures page.",
+        ).strip()
+        if ws_url and ws_url == default_ws:
+            st.caption(source)
+        elif not ws_url and content is not None:
+            st.warning("Couldn't find this match's WhoScored link"
+                       + (" on the loaded fixtures page" if ss.fixtures else "")
+                       + ". Paste it above"
+                       + ("" if ss.fixtures else ", or load the fixtures page at the top") + ".")
 
         if st.button("Save to database", type="primary", disabled=not (content and ws_url)):
             # Keep the copy first, so it's never lost even if the WhoScored step fails.
