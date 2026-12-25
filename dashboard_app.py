@@ -3707,7 +3707,7 @@ def _render_team_page(db, team, season=None):
                 fig = plot_shot_map(
                     team_shots, _tm_title, subtitle=_tm_subtitle,
                     stat_items=_tm_stat_items, team_name=team,
-                    competition=competition,
+                    competition=competition, show_team_in_title=False,
                 )
                 png_buf = io.BytesIO()
                 fig.savefig(png_buf, format="png", dpi=220, facecolor=fig.get_facecolor())

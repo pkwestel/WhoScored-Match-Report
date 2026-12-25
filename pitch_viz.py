@@ -401,7 +401,8 @@ _TITLE_DATE_Y_IN = LOGO_MARGIN_IN + LOGO_H_IN + 0.15
 
 
 def _draw_title_block(fig, fig_h, player_name, player_team, home_name, away_name,
-                       subtitle, title_suffix, match_date, competition=None):
+                       subtitle, title_suffix, match_date, competition=None,
+                       show_team_in_title=True):
     """
     Draws the shared 4-line title (plus an optional top-right date) used by
     both plot_pass_map() and plot_touch_map():
@@ -431,7 +432,10 @@ def _draw_title_block(fig, fig_h, player_name, player_team, home_name, away_name
     competition value to show - season views already fold the league name
     into their own subtitle instead, see dashboard_app.py's season tabs).
     """
-    title_line = f"{player_name} ({player_team})" if player_team else player_name
+    # show_team_in_title=False for team-level maps, whose title already IS the
+    # team (otherwise it reads "Manchester United (Man Utd)").
+    title_line = (f"{player_name} ({player_team})" if player_team and show_team_in_title
+                  else player_name)
     fig.text(0.5, 1 - _TITLE_LINE1_Y_IN / fig_h, title_line, color=_team_name_color(player_team),
               fontsize=20, fontweight="bold", fontname=PASS_MAP_FONT, ha="center", va="center")
 
@@ -976,7 +980,7 @@ def _draw_shot_legend(fig, legend_y):
 
 
 def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
-                   team_name=None, competition=None):
+                   team_name=None, competition=None, show_team_in_title=True):
     """
     Half-pitch shot map.
 
@@ -1020,7 +1024,8 @@ def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
 
     # Title block
     _draw_title_block(fig, fig_h, title, team_name, None, None,
-                       subtitle, "Shot Map", None, competition)
+                       subtitle, "Shot Map", None, competition,
+                       show_team_in_title=show_team_in_title)
 
     # Stat line — ABOVE the pitch, below title block
     if stat_items:
