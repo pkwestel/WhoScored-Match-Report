@@ -105,6 +105,16 @@ def run_and_save(match_id, ws_url, fm_url, content, status_cb):
     return report
 
 
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+def show_downloads(items, key_prefix):
+    """Download buttons for the combined match-report workbooks (same file the batch runner gives)."""
+    for i, (filename, data) in enumerate(items):
+        st.download_button(f"Download {filename}", data=data, file_name=filename,
+                           mime=XLSX_MIME, key=f"{key_prefix}_{i}_{filename}")
+
+
 tab_add, tab_saved = st.tabs(["Add a match", "Saved copies"])
 
 # ---------------------------------------------------------------------------
@@ -112,11 +122,16 @@ tab_add, tab_saved = st.tabs(["Add a match", "Saved copies"])
 # ---------------------------------------------------------------------------
 with tab_add:
     if ss.get("last_result"):
-        kind, msg = ss.pop("last_result")
+        kind, msg = ss.last_result
         (st.success if kind == "ok" else st.error)(msg)
+        show_downloads(ss.get("last_download", []), "add_dl")
 
     mid = st.text_input("FotMob match number", placeholder="e.g. 5795543",
                         key=f"mid_{ss.paste_n}").strip().lstrip("#")
+
+    if mid:
+        ss.pop("last_result", None)
+        ss.pop("last_download", None)
 
     if mid and not mid.isdigit():
         st.error("Type just the number, e.g. 5795543 (it's the number after # in the FotMob link).")
@@ -181,6 +196,7 @@ with tab_add:
                     status.update(label="Done", state="complete")
                 ss.last_result = ("ok", f"SAVED: {report['ws_home_name']} vs {report['ws_away_name']} "
                                         f"(match {mid}). Its FotMob copy is kept in Saved copies.")
+                ss.last_download = [(report["filename"], report["wb_bytes"])]
                 ss.paste_n += 1  # clears the form for the next match
                 st.rerun()
             except Exception as e:
@@ -217,6 +233,7 @@ with tab_saved:
         dmax = cmax.number_input("Max seconds between matches", 0, 600, 45)
 
         if st.button(f"Re-run {len(chosen)} selected", type="primary", disabled=not chosen):
+            ss.rerun_downloads = []
             progress = st.progress(0.0)
             for i, mid in enumerate(chosen):
                 ws_url, fm_url = store.load_meta(mid)
@@ -230,7 +247,8 @@ with tab_saved:
                     continue
                 try:
                     with st.status(f"{i + 1}/{len(chosen)}: {label}") as status:
-                        run_and_save(mid, ws_url, fm_url, store.load_copy(mid), status.write)
+                        report = run_and_save(mid, ws_url, fm_url, store.load_copy(mid), status.write)
+                        ss.rerun_downloads.append((report["filename"], report["wb_bytes"]))
                         status.update(label=f"SAVED - {label}", state="complete")
                 except Exception as e:
                     st.error(f"NOT SAVED - {label}: {e}")
@@ -238,3 +256,7 @@ with tab_saved:
                 if i < len(chosen) - 1:
                     time.sleep(random.uniform(min(dmin, dmax), max(dmin, dmax)))
             st.success("Re-run finished - check above for any NOT SAVED lines.")
+
+        if ss.get("rerun_downloads"):
+            st.subheader("Match reports from the last re-run")
+            show_downloads(ss.rerun_downloads, "rerun_dl")
