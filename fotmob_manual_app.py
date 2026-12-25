@@ -12,6 +12,7 @@ fotmob_store.py), so a match only has to be copied once: the "Saved copies"
 tab re-runs any saved match later without going back to FotMob. The
 WhoScored side is still scraped automatically each time.
 """
+import datetime
 import os
 import random
 import tempfile
@@ -44,6 +45,20 @@ ss = st.session_state
 ss.setdefault("paste_n", 0)
 ss.setdefault("fixtures", [])
 
+# Same month selector as the batch runner.
+_SEASON_MONTHS = [
+    "August", "September", "October", "November", "December",
+    "January", "February", "March", "April", "May", "June", "July",
+]
+_MONTH_NUM = {m: datetime.datetime.strptime(m, "%B").month for m in _SEASON_MONTHS}
+
+
+def _month_range_set(from_name, to_name):
+    """Month numbers (1-12) covered by a season-ordered From..To range."""
+    i, j = _SEASON_MONTHS.index(from_name), _SEASON_MONTHS.index(to_name)
+    names = _SEASON_MONTHS[i:j + 1] if j >= i else _SEASON_MONTHS[i:] + _SEASON_MONTHS[:j + 1]
+    return {_MONTH_NUM[m] for m in names}
+
 with st.expander("WhoScored fixtures page (optional - finds each match's WhoScored link for you)",
                  expanded=not ss.fixtures):
     st.caption("Paste the same league fixtures page the batch runner uses and click Load. After that, "
@@ -51,15 +66,17 @@ with st.expander("WhoScored fixtures page (optional - finds each match's WhoScor
                "FotMob data. Matches already in the database don't need this.")
     fx_url = st.text_input("WhoScored fixtures/results page URL", key="fx_url",
                            placeholder="https://www.whoscored.com/Regions/252/Tournaments/2/Seasons/.../Fixtures")
-    fx_months = st.number_input("Months back from the month WhoScored shows first", 0, 12, 0,
-                                help="0 = the current month. 1 = also load last month, and so on.")
+    _cur = _SEASON_MONTHS.index(datetime.date.today().strftime("%B"))
+    mcol1, mcol2 = st.columns(2)
+    from_month = mcol1.selectbox("From month", _SEASON_MONTHS, index=_cur, key="fx_from_month")
+    to_month = mcol2.selectbox("To month", _SEASON_MONTHS, index=_cur, key="fx_to_month")
     if st.button("Load matches from fixtures page", disabled=not fx_url.strip()):
         found = []
         try:
             with st.status("Loading fixtures (a Chrome window will open)...") as status:
-                for back in range(int(fx_months) + 1):
-                    found += wr.get_fixture_urls(fx_url.strip(), only_finished=True,
-                                                 months_back=back, status_cb=status.write)
+                found = wr.get_all_fixture_urls(
+                    fx_url.strip(), only_finished=True,
+                    month_range=_month_range_set(from_month, to_month), status_cb=status.write)
                 status.update(label="Fixtures loaded", state="complete")
         except Exception as e:
             st.error(f"Couldn't load the fixtures page: {e}")
