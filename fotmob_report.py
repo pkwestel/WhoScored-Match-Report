@@ -1061,8 +1061,23 @@ def compute_shots(match_json):
         outcome = 'Own Goal' if _get_first(s, ['isOwnGoal']) else OUTCOME_MAP.get(event_type, event_type)
         body_part_raw = _get_first(s, ['shotType'])
         body_part = BODY_PART_MAP.get(body_part_raw, body_part_raw)
+        # FotMob encodes a BLOCKED shot as eventType 'AttemptSaved' plus a
+        # separate isBlocked=True flag - and sets isOnTarget=True on it too.
+        # CONFIRMED against real data (Arsenal vs Man Utd, 2026-12-20): with
+        # blocked shots counted, on-target came out 9 / 12 against FotMob's
+        # own published 6 / 6 - the difference being exactly the 3 / 6
+        # blocked shots. So a blocked shot is relabelled Blocked and is never
+        # on target.
+        is_blocked = bool(_get_first(s, ['isBlocked'])) and outcome == 'Saved'
+        if is_blocked:
+            outcome = 'Blocked'
         on_target_flag = _get_first(s, ['isOnTarget'])
-        on_target = bool(on_target_flag) if on_target_flag is not None else outcome in {'Goal', 'Saved'}
+        if is_blocked:
+            on_target = False
+        elif on_target_flag is not None:
+            on_target = bool(on_target_flag)
+        else:
+            on_target = outcome in {'Goal', 'Saved'}
         rows.append({
             'Team': team_name,
             'Player': _get_first(s, ['playerName', 'name']),
