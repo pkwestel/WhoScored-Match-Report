@@ -8,7 +8,8 @@ unchanged - this is a separate, manual route.
     streamlit run fotmob_manual_app.py
 
 Each match's FotMob data is kept permanently in fotmob_saved/ (see
-fotmob_store.py), so a match only has to be copied once: the "Saved copies"
+fotmob_store.py) - in your database, compressed, so it's there on any machine
+- so a match only has to be copied once: the "Saved copies"
 tab re-runs any saved match later without going back to FotMob. The
 WhoScored side is still scraped automatically each time.
 """
@@ -43,6 +44,16 @@ competition = c2.selectbox("Competition", ["Premier League", "UEFA Champions Lea
 
 ss = st.session_state
 ss.setdefault("paste_n", 0)
+
+if not ss.get("migrated_local_copies"):
+    try:
+        n_moved = store.migrate_local_folder(db_url)
+        if n_moved:
+            st.success(f"Moved {n_moved} saved FotMob cop{'y' if n_moved == 1 else 'ies'} from this "
+                       "computer's fotmob_saved folder into the database - available on any machine now.")
+        ss.migrated_local_copies = True
+    except Exception as e:
+        st.warning(f"Couldn't move this computer's saved FotMob copies into the database yet: {e}")
 ss.setdefault("fixtures", [])
 
 # Same month selector as the batch runner.
@@ -137,10 +148,10 @@ with tab_add:
         st.error("Type just the number, e.g. 5795543 (it's the number after # in the FotMob link).")
     elif mid:
         db_ws, db_fm = store.lookup_urls(db_url, mid)
-        meta_ws, meta_fm = store.load_meta(mid)
+        meta_ws, meta_fm = store.load_meta(db_url, mid)
         fm_url = store.fotmob_url_for(mid, db_fm or meta_fm)
 
-        if os.path.exists(store.copy_path(mid)):
+        if store.has_copy(db_url, mid):
             st.info("You already have a saved FotMob copy of this match. You can re-run it from the "
                     "**Saved copies** tab without copying again, or paste a new copy below to replace it.")
 
@@ -188,8 +199,7 @@ with tab_add:
 
         if st.button("Save to database", type="primary", disabled=not (content and ws_url)):
             # Keep the copy first, so it's never lost even if the WhoScored step fails.
-            store.save_copy(mid, content)
-            store.save_meta(mid, ws_url, fm_url)
+            store.save_copy(db_url, mid, content, ws_url, fm_url)
             try:
                 with st.status("Saving... (scraping WhoScored takes a minute or two)") as status:
                     report = run_and_save(mid, ws_url, fm_url, content, status.write)
@@ -209,7 +219,7 @@ with tab_add:
 # Saved copies
 # ---------------------------------------------------------------------------
 with tab_saved:
-    copies = store.list_copies()
+    copies = store.list_copies(db_url)
     if not copies:
         st.info("No saved FotMob copies yet. Matches you add in the **Add a match** tab appear here.")
     else:
@@ -236,7 +246,7 @@ with tab_saved:
             ss.rerun_downloads = []
             progress = st.progress(0.0)
             for i, mid in enumerate(chosen):
-                ws_url, fm_url = store.load_meta(mid)
+                ws_url, fm_url = store.load_meta(db_url, mid)
                 db_ws, db_fm = store.lookup_urls(db_url, mid)
                 ws_url, fm_url = ws_url or db_ws, fm_url or db_fm
                 label = next(c for c in copies if c["match_id"] == mid)
@@ -247,7 +257,7 @@ with tab_saved:
                     continue
                 try:
                     with st.status(f"{i + 1}/{len(chosen)}: {label}") as status:
-                        report = run_and_save(mid, ws_url, fm_url, store.load_copy(mid), status.write)
+                        report = run_and_save(mid, ws_url, fm_url, store.load_copy(db_url, mid), status.write)
                         ss.rerun_downloads.append((report["filename"], report["wb_bytes"]))
                         status.update(label=f"SAVED - {label}", state="complete")
                 except Exception as e:

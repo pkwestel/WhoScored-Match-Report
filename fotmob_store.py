@@ -6,10 +6,13 @@ Keeps a permanent copy of every FotMob match JSON that was pasted in by hand
 to be copied out of Chrome once. Re-running a match later loads the saved
 copy instead of going back to FotMob.
 
-Copies live in fotmob_saved/fotmob_<matchId>.json next to this file. That
-folder is git-ignored: it's your data, not code.
+Copies are stored (compressed) in the fotmob_saved_copies table of your
+database, so they're available on any machine. Older copies saved to the
+local fotmob_saved/ folder are moved in by migrate_local_folder().
 """
+import contextlib
 import datetime
+import gzip
 import json
 import os
 import re
@@ -78,48 +81,131 @@ def summarize(content):
     }
 
 
-def copy_path(match_id):
-    return os.path.join(SAVE_DIR, f"fotmob_{match_id}.json")
+# ---------------------------------------------------------------------------
+# Storage: one row per match in the fotmob_saved_copies table of the same
+# database the dashboard uses, so every machine sees the same saved copies.
+# The JSON is gzip-compressed (lossless - it comes back byte-for-byte the
+# same), ~35 KB per match instead of ~370 KB. No foreign key to matches: a
+# copy is kept even if the match's own save then fails.
+# ---------------------------------------------------------------------------
+_TABLE_SQL = {
+    "postgres": """CREATE TABLE IF NOT EXISTS fotmob_saved_copies (
+        match_id TEXT PRIMARY KEY, data BYTEA NOT NULL, ws_url TEXT, fm_url TEXT,
+        home TEXT, away TEXT, kickoff TEXT, matchweek TEXT, saved_at TEXT)""",
+    "sqlite": """CREATE TABLE IF NOT EXISTS fotmob_saved_copies (
+        match_id TEXT PRIMARY KEY, data BLOB NOT NULL, ws_url TEXT, fm_url TEXT,
+        home TEXT, away TEXT, kickoff TEXT, matchweek TEXT, saved_at TEXT)""",
+}
 
 
-def save_copy(match_id, content):
-    os.makedirs(SAVE_DIR, exist_ok=True)
-    path = copy_path(match_id)
-    with open(path, "w") as f:
-        json.dump(content, f)
-    return path
+@contextlib.contextmanager
+def _db(db_url):
+    import history_db as hdb
+    db = hdb.get_db(db_url)
+    try:
+        db.execute(_TABLE_SQL[db.backend])
+        db.commit()
+        yield db
+    finally:
+        db.close()
 
 
-def load_copy(match_id):
-    path = copy_path(match_id)
-    if not os.path.exists(path):
-        return None
-    with open(path) as f:
-        return parse_fotmob_data(json.load(f), match_id)
+def _pack(content):
+    return gzip.compress(json.dumps(content, separators=(",", ":")).encode("utf-8"))
 
 
-def list_copies():
+def _unpack(blob):
+    return json.loads(gzip.decompress(bytes(blob)).decode("utf-8"))
+
+
+def _upsert(db, match_id, content, ws_url, fm_url, saved_at=None, overwrite=True):
+    s = summarize(content)
+    conflict = ("DO UPDATE SET data = excluded.data, "
+                "ws_url = COALESCE(excluded.ws_url, fotmob_saved_copies.ws_url), "
+                "fm_url = COALESCE(excluded.fm_url, fotmob_saved_copies.fm_url), "
+                "home = excluded.home, away = excluded.away, kickoff = excluded.kickoff, "
+                "matchweek = excluded.matchweek, saved_at = excluded.saved_at"
+                if overwrite else "DO NOTHING")
+    db.execute(
+        "INSERT INTO fotmob_saved_copies (match_id, data, ws_url, fm_url, home, away, "
+        "kickoff, matchweek, saved_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+        "ON CONFLICT(match_id) " + conflict,
+        (str(match_id), _pack(content), ws_url or None, fm_url or None,
+         s["home"], s["away"], s["kickoff"], str(s["matchweek"] or ""),
+         saved_at or datetime.datetime.now().strftime("%Y-%m-%d %H:%M")))
+
+
+def save_copy(db_url, match_id, content, ws_url=None, fm_url=None):
+    with _db(db_url) as db:
+        _upsert(db, match_id, content, ws_url, fm_url)
+        db.commit()
+
+
+def has_copy(db_url, match_id):
+    with _db(db_url) as db:
+        return db.execute("SELECT 1 FROM fotmob_saved_copies WHERE match_id = ?",
+                          (str(match_id),)).fetchone() is not None
+
+
+def load_copy(db_url, match_id):
+    with _db(db_url) as db:
+        row = db.execute("SELECT data FROM fotmob_saved_copies WHERE match_id = ?",
+                         (str(match_id),)).fetchone()
+    return parse_fotmob_data(_unpack(row[0]), match_id) if row else None
+
+
+def load_meta(db_url, match_id):
+    """(ws_url, fm_url) kept with the saved copy."""
+    with _db(db_url) as db:
+        row = db.execute("SELECT ws_url, fm_url FROM fotmob_saved_copies WHERE match_id = ?",
+                         (str(match_id),)).fetchone()
+    return (row[0], row[1]) if row else (None, None)
+
+
+def list_copies(db_url):
     """[{match_id, home, away, kickoff, matchweek, saved_at}], newest kickoff first."""
-    out = []
-    if not os.path.isdir(SAVE_DIR):
-        return out
-    for name in os.listdir(SAVE_DIR):
-        m = re.fullmatch(r"fotmob_(\d+)\.json", name)
-        if not m:
-            continue
-        path = os.path.join(SAVE_DIR, name)
-        row = {"match_id": m.group(1),
-               "saved_at": datetime.datetime.fromtimestamp(os.path.getmtime(path))
-                           .strftime("%Y-%m-%d %H:%M")}
-        try:
-            with open(path) as f:
-                row.update(summarize(json.load(f)))
-        except Exception as e:
-            row.update({"home": "?", "away": "?", "kickoff": "", "matchweek": "",
-                        "shots": None, "error": str(e)})
-        out.append(row)
+    with _db(db_url) as db:
+        rows = db.execute("SELECT match_id, home, away, kickoff, matchweek, saved_at "
+                          "FROM fotmob_saved_copies").fetchall()
+    out = [dict(zip(("match_id", "home", "away", "kickoff", "matchweek", "saved_at"), r))
+           for r in rows]
     out.sort(key=lambda r: r.get("kickoff") or "", reverse=True)
     return out
+
+
+def migrate_local_folder(db_url):
+    """Move copies saved in the old local fotmob_saved/ folder into the
+    database. Never overwrites a copy already in the database. Successfully
+    moved files are renamed *.json.moved (kept, not deleted). Returns count."""
+    if not os.path.isdir(SAVE_DIR):
+        return 0
+    moved = 0
+    with _db(db_url) as db:
+        for name in sorted(os.listdir(SAVE_DIR)):
+            m = re.fullmatch(r"fotmob_(\d+)\.json", name)
+            if not m:
+                continue
+            path = os.path.join(SAVE_DIR, name)
+            ws_url = fm_url = None
+            try:
+                with open(os.path.join(SAVE_DIR, f"fotmob_{m.group(1)}.meta.json")) as f:
+                    meta = json.load(f)
+                ws_url, fm_url = meta.get("ws_url"), meta.get("fm_url")
+            except (OSError, ValueError):
+                pass
+            try:
+                with open(path) as f:
+                    content = parse_fotmob_data(json.load(f), m.group(1))
+                saved_at = datetime.datetime.fromtimestamp(
+                    os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M")
+                _upsert(db, m.group(1), content, ws_url, fm_url, saved_at, overwrite=False)
+                db.commit()
+            except Exception:
+                db.rollback()
+                continue
+            os.rename(path, path + ".moved")
+            moved += 1
+    return moved
 
 
 def lookup_urls(db_url, match_id):
@@ -137,27 +223,6 @@ def lookup_urls(db_url, match_id):
     finally:
         db.close()
     return (row[0], row[1]) if row else (None, None)
-
-
-def _meta_path(match_id):
-    return os.path.join(SAVE_DIR, f"fotmob_{match_id}.meta.json")
-
-
-def save_meta(match_id, ws_url, fm_url):
-    """Remember the WhoScored/FotMob links next to the saved copy, so it can be
-    re-run even if the match never made it into the database."""
-    os.makedirs(SAVE_DIR, exist_ok=True)
-    with open(_meta_path(match_id), "w") as f:
-        json.dump({"ws_url": ws_url, "fm_url": fm_url}, f)
-
-
-def load_meta(match_id):
-    try:
-        with open(_meta_path(match_id)) as f:
-            m = json.load(f)
-        return m.get("ws_url"), m.get("fm_url")
-    except (OSError, ValueError):
-        return None, None
 
 
 def fotmob_url_for(match_id, fm_url=None):
