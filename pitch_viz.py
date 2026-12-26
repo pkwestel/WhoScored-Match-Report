@@ -980,7 +980,8 @@ def _draw_shot_legend(fig, legend_y):
 
 
 def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
-                   team_name=None, competition=None, show_team_in_title=True):
+                   team_name=None, competition=None, show_team_in_title=True,
+                   title_suffix="Shot Map"):
     """
     Half-pitch shot map.
 
@@ -1024,7 +1025,7 @@ def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
 
     # Title block
     _draw_title_block(fig, fig_h, title, team_name, None, None,
-                       subtitle, "Shot Map", None, competition,
+                       subtitle, title_suffix, None, competition,
                        show_team_in_title=show_team_in_title)
 
     # Stat line — ABOVE the pitch, below title block

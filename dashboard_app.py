@@ -3697,17 +3697,25 @@ def _render_team_page(db, team, season=None):
                     (f"{on_target} On Target", TITLE_COLOR),
                 ]
 
-                _tm_title = _display_team_name(team) if not _tm_against else f"vs {_display_team_name(team)}"
-                _tm_subtitle = season
-                if _tm_n > 1 and (_tm_start > 0 or _tm_end < _tm_n):
-                    _tm_subtitle += f" (matches {_tm_start + 1}-{_tm_end})"
+                _tm_title = _display_team_name(team)
                 if _tm_against:
-                    _tm_subtitle += " (Against)"
+                    # Manchester United / Shots Against /
+                    # 2026-27 Premier League (Matches 1-17) / (Premier League)
+                    _tm_suffix = "Shots Against"
+                    _tm_subtitle = " ".join(x for x in (str(season), competition) if x)
+                    _tm_subtitle += (f" (Match {_tm_end})" if _tm_end - _tm_start == 1
+                                     else f" (Matches {_tm_start + 1}-{_tm_end})")
+                else:
+                    _tm_suffix = "Shot Map"
+                    _tm_subtitle = season
+                    if _tm_n > 1 and (_tm_start > 0 or _tm_end < _tm_n):
+                        _tm_subtitle += f" (matches {_tm_start + 1}-{_tm_end})"
 
                 fig = plot_shot_map(
                     team_shots, _tm_title, subtitle=_tm_subtitle,
                     stat_items=_tm_stat_items, team_name=team,
                     competition=competition, show_team_in_title=False,
+                    title_suffix=_tm_suffix,
                 )
                 png_buf = io.BytesIO()
                 fig.savefig(png_buf, format="png", dpi=220, facecolor=fig.get_facecolor())
