@@ -958,24 +958,34 @@ def _plot_shots_on_ax(ax, shots_df, half, width, flip_x=False):
                    zorder=3, alpha=_SHOT_ALPHA)
 
 
-def _draw_shot_legend(fig, legend_y):
-    """Draw the shared shot-map legend: color key on row 1, shape/set-piece on row 2."""
+def _draw_shot_legend(fig, ax, fig_h):
+    """Shared shot-map legend, directly under the pitch: outcome color key on
+    row 1, shape / set-piece key on row 2.
+
+    Positioned in INCHES below the pitch's actual drawn edge (after the
+    equal-aspect adjustment) - fixed figure fractions put row 2 below the
+    bottom of the image on the taller half-pitch map, so it disappeared."""
+    ax.apply_aspect()
+    pitch_bottom_in = ax.get_position().y0 * fig_h
+
+    def _y(inches_below_pitch):
+        return (pitch_bottom_in - inches_below_pitch) / fig_h
+
     legend_items = list(SHOT_OUTCOME_COLORS.items())
     n = len(legend_items)
 
-    # Row 1: outcome color swatches (centered)
+    # Row 1: outcome color swatches + labels (centered)
     for i, (label, color) in enumerate(legend_items):
         x_pos = (i + 0.5) / n
-        fig.text(x_pos, legend_y, "■", color=color, fontsize=14,
+        fig.text(x_pos, _y(0.22), "■", color=color, fontsize=14,
                   fontname=PASS_MAP_FONT, ha="center", va="center")
-        fig.text(x_pos, legend_y - 0.028, label, color=TITLE_COLOR, fontsize=8,
+        fig.text(x_pos, _y(0.42), label, color=TITLE_COLOR, fontsize=8,
                   fontname=PASS_MAP_FONT, ha="center", va="center")
 
-    # Row 2: shape key + set piece key (centered below)
-    row2_y = legend_y - 0.075
-    fig.text(0.35, row2_y, "■ = Foot   ▲ = Header", color=TITLE_COLOR, fontsize=8.5,
+    # Row 2: shape key + set-piece key (centered underneath)
+    fig.text(0.35, _y(0.72), "■ = Foot   ▲ = Header", color=TITLE_COLOR, fontsize=8.5,
               fontname=PASS_MAP_FONT, ha="center", va="center")
-    fig.text(0.65, row2_y, "Black ring = Set Piece", color=TITLE_COLOR, fontsize=8.5,
+    fig.text(0.65, _y(0.72), "Black ring = Set Piece", color=TITLE_COLOR, fontsize=8.5,
               fontname=PASS_MAP_FONT, ha="center", va="center")
 
 
@@ -1038,8 +1048,7 @@ def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
                       fontname=PASS_MAP_FONT, ha="center", va="center")
 
     # Legend — at the bottom
-    legend_y = (bottom_pad_in * 0.55) / fig_h
-    _draw_shot_legend(fig, legend_y)
+    _draw_shot_legend(fig, ax, fig_h)
 
     return fig
 
@@ -1186,7 +1195,6 @@ def plot_match_shot_map(home_shots, away_shots, home_name, away_name,
                   fontname=PASS_MAP_FONT, ha="center", va="center")
 
     # --- Legend at bottom -----------------------------------------------------
-    legend_y = (bottom_pad_in * 0.60) / fig_h
-    _draw_shot_legend(fig, legend_y)
+    _draw_shot_legend(fig, ax, fig_h)
 
     return fig
