@@ -16,6 +16,7 @@ WhoScored side is still scraped automatically each time.
 import datetime
 import os
 import random
+import re
 import tempfile
 import time
 import traceback
@@ -126,94 +127,184 @@ def show_downloads(items, key_prefix):
                            mime=XLSX_MIME, key=f"{key_prefix}_{i}_{filename}")
 
 
-tab_add, tab_saved = st.tabs(["Add a match", "Saved copies"])
+def match_id_from_link(link):
+    """FotMob match number from a pasted FotMob link (or a bare number).
 
-# ---------------------------------------------------------------------------
-# Add a match
-# ---------------------------------------------------------------------------
-with tab_add:
-    if ss.get("last_result"):
-        kind, msg = ss.last_result
-        (st.success if kind == "ok" else st.error)(msg)
-        show_downloads(ss.get("last_download", []), "add_dl")
+    Accepts .../matches/<slug>/<code>#5795543, .../matches/5795543 and 5795543.
+    Returns None when the link has no match number in it."""
+    link = (link or "").strip()
+    for pattern in (r"#(\d{5,})", r"/match(?:es)?/(\d{5,})(?:[/?#]|$)", r"^(\d{5,})$"):
+        m = re.search(pattern, link)
+        if m:
+            return m.group(1)
+    return None
 
-    mid = st.text_input("FotMob match number", placeholder="e.g. 5795543",
-                        key=f"mid_{ss.paste_n}").strip().lstrip("#")
 
-    if mid:
-        ss.pop("last_result", None)
-        ss.pop("last_download", None)
-
-    if mid and not mid.isdigit():
-        st.error("Type just the number, e.g. 5795543 (it's the number after # in the FotMob link).")
-    elif mid:
+def _lookup(mid):
+    """Database facts for a match, cached for the session (saves Neon round-trips on every rerun)."""
+    cache = ss.setdefault("lookup_cache", {})
+    if mid not in cache:
         db_ws, db_fm = store.lookup_urls(db_url, mid)
         meta_ws, meta_fm = store.load_meta(db_url, mid)
-        fm_url = store.fotmob_url_for(mid, db_fm or meta_fm)
+        cache[mid] = {"ws": db_ws or meta_ws, "ws_source": "database" if db_ws else "saved copy",
+                      "has_copy": store.has_copy(db_url, mid)}
+    return cache[mid]
 
-        if store.has_copy(db_url, mid):
-            st.info("You already have a saved FotMob copy of this match. You can re-run it from the "
-                    "**Saved copies** tab without copying again, or paste a new copy below to replace it.")
 
+def _parse(mid, pasted):
+    """(content, summary, error) for pasted text, cached by content."""
+    cache = ss.setdefault("parse_cache", {})
+    key = (mid, hash(pasted))
+    if key not in cache:
+        try:
+            content = store.parse_fotmob_text(pasted, mid)
+            cache[key] = (content, store.summarize(content), None)
+        except store.FotMobPasteError as e:
+            cache[key] = (None, None, str(e))
+    return cache[key]
+
+
+def _bordered():
+    try:
+        return st.container(border=True)
+    except TypeError:  # older Streamlit without border=
+        return st.container()
+
+
+tab_add, tab_saved = st.tabs(["Add matches", "Saved copies"])
+
+# ---------------------------------------------------------------------------
+# Add matches - any number of slots, saved together
+# ---------------------------------------------------------------------------
+with tab_add:
+    ss.setdefault("slot_ids", [0])
+    ss.setdefault("next_slot", 1)
+
+    if ss.get("add_results"):
+        for kind, msg in ss.add_results:
+            (st.success if kind == "ok" else st.error)(msg)
+        show_downloads(ss.get("add_downloads", []), "add_dl")
+
+    with st.expander("How to copy a match's FotMob data", expanded=len(ss.slot_ids) == 1):
         st.markdown(
-            f"**1.** Open the match in Chrome: [{fm_url}]({fm_url})  \n"
+            "**1.** Open the match in Chrome and copy its link from the address bar - it ends in "
+            "`#` and the match number, e.g. `.../3hddo2#5795543`. Paste it into **FotMob link**.  \n"
             "**2.** Press **⌘ + Option + I**, click **Network**, tick **Disable cache**, then reload "
             "with **⌘ + Shift + R**.  \n"
-            f"**3.** Type `matchDetails` in the Filter box. Right-click the "
-            f"`matchDetails?matchId={mid}` row → **Copy → Copy response**.  \n"
-            "**4.** Click in the box below and paste (**⌘ + V**)."
+            "**3.** Type `matchDetails` in the Filter box. Right-click the `matchDetails?matchId=...` "
+            "row → **Copy → Copy response**.  \n"
+            "**4.** Click in **Paste the FotMob data** and paste (**⌘ + V**)."
         )
-        pasted = st.text_area("Paste the FotMob data here", height=120,
-                              key=f"paste_{ss.paste_n}_{mid}",
-                              placeholder='It starts with {"general": ... or {"content": ...')
 
-        content = None
-        if pasted.strip():
-            try:
-                content = store.parse_fotmob_text(pasted, mid)
-                s = store.summarize(content)
-                st.success(f"✓ **{s['home']} vs {s['away']}** · kickoff {s['kickoff'] or 'unknown'} · "
-                           f"matchweek {s['matchweek'] or 'unknown'} · {s['shots']} shots")
-            except store.FotMobPasteError as e:
-                st.error(str(e))
-
-        # WhoScored link: database -> kept copy -> fixtures page -> paste by hand.
-        default_ws, source = db_ws or meta_ws, "Found in the database."
-        if not default_ws and content is not None:
-            default_ws = ws_link_from_fixtures(s["home"], s["away"])
-            source = "Found on the loaded fixtures page." if default_ws else ""
-        ws_url = st.text_input(
-            "WhoScored link",
-            value=default_ws or "",
-            key=f"ws_{ss.paste_n}_{mid}_{default_ws or ''}",
-            help="Filled in automatically when the match is in the database or on the loaded "
-                 "fixtures page.",
-        ).strip()
-        if ws_url and ws_url == default_ws:
-            st.caption(source)
-        elif not ws_url and content is not None:
-            st.warning("Couldn't find this match's WhoScored link"
-                       + (" on the loaded fixtures page" if ss.fixtures else "")
-                       + ". Paste it above"
-                       + ("" if ss.fixtures else ", or load the fixtures page at the top") + ".")
-
-        if st.button("Save to database", type="primary", disabled=not (content and ws_url)):
-            # Keep the copy first, so it's never lost even if the WhoScored step fails.
-            store.save_copy(db_url, mid, content, ws_url, fm_url)
-            try:
-                with st.status("Saving... (scraping WhoScored takes a minute or two)") as status:
-                    report = run_and_save(mid, ws_url, fm_url, content, status.write)
-                    status.update(label="Done", state="complete")
-                ss.last_result = ("ok", f"SAVED: {report['ws_home_name']} vs {report['ws_away_name']} "
-                                        f"(match {mid}). Its FotMob copy is kept in Saved copies.")
-                ss.last_download = [(report["filename"], report["wb_bytes"])]
-                ss.paste_n += 1  # clears the form for the next match
+    ready = []  # (slot_id, mid, fm_link, ws_url, content, label)
+    for n, sid in enumerate(list(ss.slot_ids), start=1):
+        with _bordered():
+            head, rm = st.columns([6, 1])
+            head.markdown(f"**Match {n}**")
+            if len(ss.slot_ids) > 1 and rm.button("Remove", key=f"rm_{sid}"):
+                ss.slot_ids.remove(sid)
                 st.rerun()
+
+            link = st.text_input("FotMob link", key=f"link_{sid}",
+                                 placeholder="https://www.fotmob.com/matches/.../3hddo2#5795543").strip()
+            if not link:
+                continue
+            mid = match_id_from_link(link)
+            if not mid:
+                st.error("That link has no match number in it. Copy the link from Chrome's address bar "
+                         "after the match page has loaded - it should end in # and a number, "
+                         "e.g. #5795543.")
+                continue
+            info = _lookup(mid)
+            st.caption(f"Match number **{mid}**"
+                       + (" · already has a saved FotMob copy - pasting a new one replaces it"
+                          if info["has_copy"] else ""))
+
+            pasted = st.text_area("Paste the FotMob data", height=90, key=f"paste_{sid}",
+                                  placeholder='Right-click the matchDetails row → Copy → Copy response, '
+                                              'then paste here')
+            content = summary = None
+            if pasted.strip():
+                content, summary, err = _parse(mid, pasted)
+                if err:
+                    st.error(err)
+                else:
+                    st.success(f"✓ **{summary['home']} vs {summary['away']}** · kickoff "
+                               f"{summary['kickoff'] or 'unknown'} · matchweek "
+                               f"{summary['matchweek'] or 'unknown'} · {summary['shots']} shots")
+
+            # WhoScored link: database -> kept copy -> fixtures page -> paste by hand.
+            default_ws, source = info["ws"], f"WhoScored link found in the {info['ws_source']}."
+            if not default_ws and content is not None:
+                default_ws = ws_link_from_fixtures(summary["home"], summary["away"])
+                source = "WhoScored link found on the loaded fixtures page." if default_ws else ""
+            if default_ws:
+                ws_url = default_ws
+                st.caption(source)
+            elif content is not None:
+                ws_url = st.text_input(
+                    "WhoScored link", key=f"ws_{sid}",
+                    help="Not found in the database"
+                         + (" or on the loaded fixtures page" if ss.fixtures else
+                            " - or load the fixtures page at the top") + ".").strip()
+                if not ws_url:
+                    st.warning("Couldn't find this match's WhoScored link - paste it above"
+                               + ("" if ss.fixtures else ", or load the fixtures page at the top")
+                               + ".")
+            else:
+                ws_url = ""
+
+            if content is not None and ws_url:
+                ready.append((sid, mid, link, ws_url, content,
+                              f"{summary['home']} vs {summary['away']}"))
+
+    if st.button("+ Add another match"):
+        ss.slot_ids.append(ss.next_slot)
+        ss.next_slot += 1
+        st.rerun()
+
+    st.divider()
+    filled = sum(1 for sid in ss.slot_ids if ss.get(f"link_{sid}", "").strip())
+    if filled > len(ready):
+        st.caption(f"{filled - len(ready)} match(es) above still need fixing before they can be saved.")
+    dcol1, dcol2 = st.columns(2)
+    add_dmin = dcol1.number_input("Min seconds between matches", 0, 600, 20, key="add_dmin")
+    add_dmax = dcol2.number_input("Max seconds between matches", 0, 600, 45, key="add_dmax")
+
+    if st.button(f"Save {len(ready)} match{'es' if len(ready) != 1 else ''} to database",
+                 type="primary", disabled=not ready):
+        results, downloads, done = [], [], []
+        progress = st.progress(0.0)
+        for i, (sid, mid, link, ws_url, content, label) in enumerate(ready):
+            # Keep the copy first, so it's never lost even if the WhoScored step fails.
+            fm_url = store.fotmob_url_for(mid, link)
+            store.save_copy(db_url, mid, content, ws_url, fm_url)
+            ss.lookup_cache.pop(mid, None)
+            try:
+                with st.status(f"{i + 1}/{len(ready)}: {label} (scraping WhoScored takes a minute "
+                               "or two)") as status:
+                    report = run_and_save(mid, ws_url, fm_url, content, status.write)
+                    status.update(label=f"SAVED - {label}", state="complete")
+                results.append(("ok", f"SAVED: {report['ws_home_name']} vs {report['ws_away_name']} "
+                                      f"(match {mid})"))
+                downloads.append((report["filename"], report["wb_bytes"]))
+                done.append(sid)
             except Exception as e:
-                st.error(f"NOT SAVED: {e}  \nThe FotMob copy was kept, so you can retry from the "
-                         "**Saved copies** tab without copying it again.")
-                with st.expander("Technical details"):
-                    st.code(traceback.format_exc())
+                results.append(("err", f"NOT SAVED - {label} (match {mid}): {e}  \nIts FotMob copy "
+                                       "was kept, so you can retry from **Saved copies** without "
+                                       "copying it again."))
+            progress.progress((i + 1) / len(ready))
+            if i < len(ready) - 1:
+                time.sleep(random.uniform(min(add_dmin, add_dmax), max(add_dmin, add_dmax)))
+        # Clear the slots that saved; leave failed ones in place.
+        ss.slot_ids = [sid for sid in ss.slot_ids if sid not in done] or [ss.next_slot]
+        if ss.slot_ids == [ss.next_slot]:
+            ss.next_slot += 1
+        for sid in done:
+            for k in (f"link_{sid}", f"paste_{sid}", f"ws_{sid}"):
+                ss.pop(k, None)
+        ss.add_results, ss.add_downloads = results, downloads
+        st.rerun()
 
 # ---------------------------------------------------------------------------
 # Saved copies
@@ -221,7 +312,7 @@ with tab_add:
 with tab_saved:
     copies = store.list_copies(db_url)
     if not copies:
-        st.info("No saved FotMob copies yet. Matches you add in the **Add a match** tab appear here.")
+        st.info("No saved FotMob copies yet. Matches you add in the **Add matches** tab appear here.")
     else:
         st.write(f"{len(copies)} saved match(es). Tick the ones to re-run - this re-scrapes WhoScored "
                  "and uses the saved FotMob data, so FotMob isn't contacted.")
@@ -239,8 +330,8 @@ with tab_saved:
         chosen = edited.loc[edited["Re-run"], "Match number"].tolist()
 
         cmin, cmax = st.columns(2)
-        dmin = cmin.number_input("Min seconds between matches", 0, 600, 20)
-        dmax = cmax.number_input("Max seconds between matches", 0, 600, 45)
+        dmin = cmin.number_input("Min seconds between matches", 0, 600, 20, key="rerun_dmin")
+        dmax = cmax.number_input("Max seconds between matches", 0, 600, 45, key="rerun_dmax")
 
         if st.button(f"Re-run {len(chosen)} selected", type="primary", disabled=not chosen):
             ss.rerun_downloads = []
@@ -253,7 +344,7 @@ with tab_saved:
                 label = f"{label['home']} vs {label['away']}"
                 if not ws_url:
                     st.error(f"NOT SAVED - {label}: no WhoScored link known. Add it once in the "
-                             "**Add a match** tab.")
+                             "**Add matches** tab.")
                     continue
                 try:
                     with st.status(f"{i + 1}/{len(chosen)}: {label}") as status:
