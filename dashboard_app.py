@@ -47,6 +47,7 @@ where both are visible at once.
 """
 
 import html
+import datetime
 import io
 import os
 import re
@@ -1727,7 +1728,16 @@ def _season_map_scope(matches, league, key):
     return season, keep_ids, restrict_to_man_utd
 
 
-def _render_season_pass_map(db, mode):
+def _fixed_scope_ids(matches, league, season):
+    """keep_ids/restrict flag for a League+Season fixed by the Team Page
+    (same result _season_map_scope() gives, without rendering its dropdown)."""
+    in_league = matches[matches["competition"] == league].copy()
+    in_league["season"] = in_league["match_date"].apply(hdb._season_label)
+    keep_ids = set(in_league.loc[in_league["season"] == season, "match_id"].astype(str))
+    return keep_ids, season != _CURRENT_SEASON
+
+
+def _render_season_pass_map(db, mode, fixed=None):
     """
     Same chart as _render_pass_map() above, but aggregated across EVERY
     published match in ONE selected competition instead of a single match -
@@ -1761,7 +1771,7 @@ def _render_season_pass_map(db, mode):
     'receiver' filters on its DESTINATION (end_x, end_y) - both per
     explicit request, same split as _render_pass_map()'s own.
     """
-    all_passes = hdb.fetch_passes(db)
+    all_passes = hdb.fetch_passes(db, team=fixed["team"]) if fixed else hdb.fetch_passes(db)
     if all_passes.empty:
         st.info("No pass data saved yet - publish at least one match with 'Save to Database' first.")
         return
@@ -1770,11 +1780,15 @@ def _render_season_pass_map(db, mode):
     if not available_leagues:
         st.info("No matches saved yet - publish at least one match with 'Save to Database' first.")
         return
-    league = _narrow_selectbox("League", available_leagues, key=f"season_passmap_league_{mode}")
     matches = hdb.fetch_matches(db)
-    season, keep_ids, restrict_to_man_utd = _season_map_scope(
-        matches, league, key=f"season_passmap_season_{mode}_{league}"
-    )
+    if fixed:  # Team Page: League/Season/Team come from the page itself
+        league, season = fixed["league"], fixed["season"]
+        keep_ids, restrict_to_man_utd = _fixed_scope_ids(matches, league, season)
+    else:
+        league = _narrow_selectbox("League", available_leagues, key=f"season_passmap_league_{mode}")
+        season, keep_ids, restrict_to_man_utd = _season_map_scope(
+            matches, league, key=f"season_passmap_season_{mode}_{league}"
+        )
     if season is None:
         st.info(f"No matches saved yet for {league}.")
         return
@@ -1799,7 +1813,8 @@ def _render_season_pass_map(db, mode):
         return
 
     player_col = "passer" if mode == "passer" else "receiver"
-    team_filter = _team_filter_picker(all_passes, "team", key=f"season_passmap_team_{mode}_{league}_{season}")
+    team_filter = (fixed["team"] if fixed else
+                   _team_filter_picker(all_passes, "team", key=f"season_passmap_team_{mode}_{league}_{season}"))
 
     scoped = all_passes[all_passes["team"] == team_filter]
     players = sorted(scoped[player_col].dropna().unique())
@@ -2036,14 +2051,14 @@ def _render_season_touchmap(db):
     plt.close(fig)
 
 
-def _render_season_carry_map(db):
+def _render_season_carry_map(db, fixed=None):
     """
     Carries Map aggregated across every published match in ONE selected
     competition - every inferred carry a player has made, plotted on one
     pitch with arrowhead-style lines.  Same League/Season/Team/Player/Zone/
     Matchweek scoping as _render_season_touchmap() above.
     """
-    all_carries = hdb.fetch_carries(db)
+    all_carries = hdb.fetch_carries(db, team=fixed["team"]) if fixed else hdb.fetch_carries(db)
     if all_carries.empty:
         st.info(
             "No carry data saved yet. This needs matches saved AFTER the carries table was added - "
@@ -2055,11 +2070,15 @@ def _render_season_carry_map(db):
     if not available_leagues:
         st.info("No matches saved yet - publish at least one match with 'Save to Database' first.")
         return
-    league = _narrow_selectbox("League", available_leagues, key="season_carrymap_league")
     matches = hdb.fetch_matches(db)
-    season, keep_ids, restrict_to_man_utd = _season_map_scope(
-        matches, league, key=f"season_carrymap_season_{league}"
-    )
+    if fixed:  # Team Page: League/Season/Team come from the page itself
+        league, season = fixed["league"], fixed["season"]
+        keep_ids, restrict_to_man_utd = _fixed_scope_ids(matches, league, season)
+    else:
+        league = _narrow_selectbox("League", available_leagues, key="season_carrymap_league")
+        season, keep_ids, restrict_to_man_utd = _season_map_scope(
+            matches, league, key=f"season_carrymap_season_{league}"
+        )
     if season is None:
         st.info(f"No matches saved yet for {league}.")
         return
@@ -2077,7 +2096,8 @@ def _render_season_carry_map(db):
                 + (" (Man Utd only, for now)." if restrict_to_man_utd else "."))
         return
 
-    team_filter = _team_filter_picker(all_carries, "team", key=f"season_carrymap_team_{league}_{season}")
+    team_filter = (fixed["team"] if fixed else
+                   _team_filter_picker(all_carries, "team", key=f"season_carrymap_team_{league}_{season}"))
     scoped = all_carries[all_carries["team"] == team_filter]
     players = sorted(scoped["player"].dropna().unique())
     if not players:
@@ -2154,7 +2174,7 @@ def _render_season_carry_map(db):
     plt.close(fig)
 
 
-def _render_pairs_tab(db, mode):
+def _render_pairs_tab(db, mode, fixed=None):
     """
     Shared renderer for the Pass Pairs / Shot Pairs tabs - "look and
     function the exact same way" per request, just fed from history_db.
@@ -2198,15 +2218,22 @@ def _render_pairs_tab(db, mode):
     if not available_leagues:
         st.info("No matches saved yet - publish at least one match with 'Save to Database' first.")
         return
-    league = _narrow_selectbox("League", available_leagues, key=f"{key_ns}_league")
+    if fixed:  # Team Page: League/Team come from the page itself
+        league, team = fixed["league"], fixed["team"]
+    else:
+        league = _narrow_selectbox("League", available_leagues, key=f"{key_ns}_league")
+        teams = hdb.fetch_teams_for_competition(db, league)
+        if not teams:
+            st.info(f"No teams found for {league}.")
+            return
+        team = _narrow_selectbox("Team", teams, key=f"{key_ns}_team_{league}", format_func=_display_team_name)
 
-    teams = hdb.fetch_teams_for_competition(db, league)
-    if not teams:
-        st.info(f"No teams found for {league}.")
-        return
-    team = _narrow_selectbox("Team", teams, key=f"{key_ns}_team_{league}", format_func=_display_team_name)
-
-    season_pairs = fetch_pairs(db, team, match_id=None, competition=league)
+    team_matches = hdb.fetch_team_matches_for_competition(db, team, league)
+    season_ids = None
+    if fixed and fixed.get("season"):  # Team Page: just that page's season
+        team_matches = team_matches[team_matches["match_date"].apply(hdb._season_label) == fixed["season"]]
+        season_ids = set(team_matches["match_id"].astype(str))
+    season_pairs = fetch_pairs(db, team, match_id=None, competition=league, match_ids=season_ids)
     if season_pairs.empty:
         st.info(empty_msg.format(team=_display_team_name(team), league=league))
         return
@@ -2216,7 +2243,6 @@ def _render_pairs_tab(db, mode):
         return
     player = _narrow_selectbox("Player", players, key=f"{key_ns}_player_{league}_{team}")
 
-    team_matches = hdb.fetch_team_matches_for_competition(db, team, league)
     match_options = {"Full Season": None}
     for r in team_matches.itertuples():
         match_options[f"{_display_team_name(r.home_team)} vs {_display_team_name(r.away_team)} ({r.match_date})"] = r.match_id
@@ -3460,7 +3486,10 @@ def _render_team_page(db, team, season=None):
         competition = competitions[0] if competitions else None
 
     # ── Top-level team page tabs: General Stats vs Shot Maps ──
-    _team_tab_general, _team_tab_shotmap = st.tabs(["General Stats", "Shot Maps"])
+    (_team_tab_general, _team_tab_shotmap, _team_tab_passmap, _team_tab_passrecv,
+     _team_tab_passpairs, _team_tab_shotpairs, _team_tab_carrymap) = st.tabs(
+        ["General Stats", "Shot Maps", "Pass Map", "Passes Received",
+         "Passing Pairs", "Shot Pairs", "Carry Maps"])
 
     # ==================================================================
     # GENERAL STATS TAB — all existing tables
@@ -3736,6 +3765,26 @@ def _render_team_page(db, team, season=None):
         else:
             st.info("No matches found for this team/season.")
 
+    # ==================================================================
+    # SEASON MAP TABS - same views that used to be top-level tabs, now
+    # fixed to this page's team, season and competition (no League/Season/
+    # Team dropdowns). Streamlit runs every tab's code on each rerun, so
+    # these share the page's already-fetched scope.
+    # ==================================================================
+    _fixed_scope = {"league": competition, "season": season, "team": team}
+    for _tab, _render in (
+        (_team_tab_passmap, lambda: _render_season_pass_map(db, mode="passer", fixed=_fixed_scope)),
+        (_team_tab_passrecv, lambda: _render_season_pass_map(db, mode="receiver", fixed=_fixed_scope)),
+        (_team_tab_passpairs, lambda: _render_pairs_tab(db, mode="pass", fixed=_fixed_scope)),
+        (_team_tab_shotpairs, lambda: _render_pairs_tab(db, mode="shot", fixed=_fixed_scope)),
+        (_team_tab_carrymap, lambda: _render_season_carry_map(db, fixed=_fixed_scope)),
+    ):
+        with _tab:
+            if not competition:
+                st.info("No matches found for this team/season.")
+            else:
+                _render()
+
 
 # The main dashboard's own top-level tabs - see _render_dash_tab_bar() just
 # below for why these are drawn as a custom link-based tab bar instead of a
@@ -3748,12 +3797,7 @@ _DASH_TABS = [
     ("team", "Team Trends"),
     ("player", "Player Trends"),
     ("shots", "Shots"),
-    ("pass_pairs", "Pass Pairs"),
-    ("shot_pairs", "Shot Pairs"),
-    ("season_passmap", "Season Pass Map"),
-    ("season_passrecv", "Season Passes Received"),
     ("season_touchmap", "Season Touch Map"),
-    ("season_carrymap", "Season Carries Map"),
 ]
 _DASH_TAB_SLUGS = {slug for slug, _ in _DASH_TABS}
 
@@ -4724,175 +4768,214 @@ else:
             selected_league = None
             selected_season = None
 
-        league_table = hdb.fetch_league_table(db, competition=selected_league, season=selected_season)
-        if league_table.empty:
-            st.info(
-                "No completed match results saved yet - publish at least one match with 'Save to "
-                "Database' first."
-            )
-        else:
-            st.subheader("League Table")
-            # Rendered via _render_data_table_html() (rather than
-            # st.dataframe) so the Team column can be a real link to that
-            # team's Team Page (see _linkify_team_cell()) - st.dataframe's
-            # own LinkColumn can't show a clean, human-readable team name as
-            # the link text (only a fixed string or a regex pulled straight
-            # from the url-encoded URL itself).
-            _render_data_table_html(league_table, link_columns=("Team",), sort_key="league_table")
+        _lo_main, _lo_form = st.tabs(["Overview", "Form Table"])
 
-        st.subheader("Team Stats")
-        # Controls row: Category | For/Against | Sort by | Direction
-        _cat_col, _fa_col, _sort_col, _dir_col = st.columns([2, 1.2, 2, 1.2])
-        with _cat_col:
-            totals_category = st.selectbox(
-                "Category", ["Shots", "Passing", "Touches", "Defensive Actions",
-                             "Defensive Action Location", "Team Style"],
-                key="team_totals_category"
-            )
-        # For/Against toggle — Shots already merges both sides; for
-        # Passing/Touches/Defensive Actions/Defensive Action Location
-        # the DB only stores "For" stats, so only Shots and Team Style
-        # have a real "Against" option.
-        _fa_categories = {"Shots", "Passing", "Touches", "Team Style"}
-        with _fa_col:
-            if totals_category in _fa_categories:
-                ts_mode = st.radio(
-                    "View", ["For", "Against"], horizontal=True,
-                    key="team_stats_for_against",
-                    help="'For' = what each team did. 'Against' = what opponents did against each team."
+        with _lo_main:
+            league_table = hdb.fetch_league_table(db, competition=selected_league, season=selected_season)
+            if league_table.empty:
+                st.info(
+                    "No completed match results saved yet - publish at least one match with 'Save to "
+                    "Database' first."
                 )
             else:
-                ts_mode = "For"
-                st.markdown("<div style='height:54px'></div>", unsafe_allow_html=True)
+                st.subheader("League Table")
+                # Rendered via _render_data_table_html() (rather than
+                # st.dataframe) so the Team column can be a real link to that
+                # team's Team Page (see _linkify_team_cell()) - st.dataframe's
+                # own LinkColumn can't show a clean, human-readable team name as
+                # the link text (only a fixed string or a regex pulled straight
+                # from the url-encoded URL itself).
+                _render_data_table_html(league_table, link_columns=("Team",), sort_key="league_table")
 
-        # ------ build the DataFrame for the selected category ------
-        _ts_df = pd.DataFrame()
-        _ts_empty_msg = None
-
-        if totals_category == "Shots":
-            shot_for_df, shot_against_df = hdb.fetch_season_shot_totals(
-                db, competition=selected_league, season=selected_season)
-            if shot_for_df.empty and shot_against_df.empty:
-                _ts_empty_msg = "No shots saved yet - publish at least one match with 'Save to Database' first."
-            else:
-                def _shot_side_totals(df, suffix):
-                    out_cols = ["Team", f"Shots {suffix}", f"Goals {suffix}", f"xG {suffix}",
-                                f"xG per Shot {suffix}"]
-                    if df.empty:
-                        return pd.DataFrame(columns=out_cols)
-                    agg = df.groupby("Team")[["Shots", "Goals", "Total xG"]].sum().reset_index()
-                    agg = agg.rename(columns={"Shots": f"Shots {suffix}", "Goals": f"Goals {suffix}",
-                                               "Total xG": f"xG {suffix}"})
-                    agg[f"xG {suffix}"] = agg[f"xG {suffix}"].round(2)
-                    shots_col = agg[f"Shots {suffix}"]
-                    safe_denominator = shots_col.where(shots_col != 0, 1)
-                    agg[f"xG per Shot {suffix}"] = (
-                        (agg[f"xG {suffix}"] / safe_denominator).where(shots_col != 0, 0.0).round(2)
+            st.subheader("Team Stats")
+            # Controls row: Category | For/Against | Sort by | Direction
+            _cat_col, _fa_col, _sort_col, _dir_col = st.columns([2, 1.2, 2, 1.2])
+            with _cat_col:
+                totals_category = st.selectbox(
+                    "Category", ["Shots", "Passing", "Touches", "Defensive Actions",
+                                 "Defensive Action Location", "Team Style"],
+                    key="team_totals_category"
+                )
+            # For/Against toggle — Shots already merges both sides; for
+            # Passing/Touches/Defensive Actions/Defensive Action Location
+            # the DB only stores "For" stats, so only Shots and Team Style
+            # have a real "Against" option.
+            _fa_categories = {"Shots", "Passing", "Touches", "Team Style"}
+            with _fa_col:
+                if totals_category in _fa_categories:
+                    ts_mode = st.radio(
+                        "View", ["For", "Against"], horizontal=True,
+                        key="team_stats_for_against",
+                        help="'For' = what each team did. 'Against' = what opponents did against each team."
                     )
-                    return agg[out_cols]
-
-                if ts_mode == "For":
-                    _ts_df = _shot_side_totals(shot_for_df, "For")
-                    if not shot_against_df.empty:
-                        _ts_df = _ts_df.merge(
-                            _shot_side_totals(shot_against_df, "Against"), on="Team", how="outer"
-                        ).fillna(0)
                 else:
-                    _ts_df = _shot_side_totals(shot_against_df, "Against")
-                    if not shot_for_df.empty:
-                        _ts_df = _ts_df.merge(
-                            _shot_side_totals(shot_for_df, "For"), on="Team", how="outer"
-                        ).fillna(0)
-                for c in _ts_df.columns:
-                    if c != "Team":
-                        _ts_df[c] = _ts_df[c].astype(float if "xG" in c else int)
-        elif totals_category == "Passing":
-            if ts_mode == "For":
-                _ts_df = hdb.fetch_season_passing_totals(
-                    db, competition=selected_league, season=selected_season)
-            else:
-                _ts_df = hdb.fetch_season_passing_against_totals(
-                    db, competition=selected_league, season=selected_season)
-            if _ts_df.empty:
-                _ts_empty_msg = "No passing stats saved yet - publish at least one match with 'Save to Database' first."
-        elif totals_category == "Touches":
-            if ts_mode == "For":
-                _ts_df = hdb.fetch_season_touches_totals(
-                    db, competition=selected_league, season=selected_season)
-            else:
-                _ts_df = hdb.fetch_season_touches_against_totals(
-                    db, competition=selected_league, season=selected_season)
-            if _ts_df.empty:
-                _ts_empty_msg = (
-                    "No touch data saved yet. This needs matches saved AFTER the touches table was "
-                    "added - re-run 'Save to Database' on your matches in the combined report app to "
-                    "backfill it."
-                )
-        elif totals_category == "Defensive Actions":
-            _ts_df = hdb.fetch_season_defensive_totals(
-                db, competition=selected_league, season=selected_season)
-            if _ts_df.empty:
-                _ts_empty_msg = (
-                    "No defensive stats saved yet - publish at least one match with 'Save to Database' "
-                    "first."
-                )
-        elif totals_category == "Defensive Action Location":
-            _ts_df = hdb.fetch_season_defensive_location_totals(
-                db, competition=selected_league, season=selected_season)
-            if _ts_df.empty:
-                _ts_empty_msg = (
-                    "No defensive action location data saved yet. This namespace was added partway "
-                    "through this project - re-run 'Save to Database' on your matches in the combined "
-                    "report app to backfill it."
-                )
-        elif totals_category == "Team Style":
-            if ts_mode == "For":
-                _ts_df = hdb.fetch_season_team_style_totals(
-                    db, competition=selected_league, season=selected_season)
-            else:
-                _ts_df = hdb.fetch_season_team_style_against_totals(
-                    db, competition=selected_league, season=selected_season)
-            if _ts_df.empty:
-                _ts_empty_msg = (
-                    "No Team Style stats saved yet - publish at least one match with 'Save to Database' "
-                    "first."
-                )
+                    ts_mode = "For"
+                    st.markdown("<div style='height:54px'></div>", unsafe_allow_html=True)
 
-        if _ts_empty_msg:
-            st.info(_ts_empty_msg)
-        elif not _ts_df.empty:
-            # Sort controls — populated from the actual columns
-            sortable_cols = [c for c in _ts_df.columns if c != "Team"]
-            with _sort_col:
-                sort_by = st.selectbox("Sort by", sortable_cols, index=0,
-                                       key="team_stats_sort_col")
-            with _dir_col:
-                sort_dir = st.radio("Direction", ["High to Low", "Low to High"],
-                                    horizontal=True, key="team_stats_sort_dir")
-            _ts_df["Team"] = _ts_df["Team"].map(_display_team_name)
-            _sorted_df = _render_sticky_col_table(
-                _ts_df, sort_col=sort_by,
-                sort_asc=(sort_dir == "Low to High"))
-            if _sorted_df is not None and not _sorted_df.empty:
-                _csv = _sorted_df.to_csv(index=False).encode("utf-8")
-                st.download_button("⬇ Download CSV", _csv,
-                                   file_name=f"team_stats_{totals_category.lower().replace(' ', '_')}.csv",
-                                   mime="text/csv", key="team_stats_csv_dl")
-            if totals_category == "Touches":
-                st.caption(
-                    "Progressive Carries, Carries into Final Third/Box, and Passes Received show 0 for "
-                    "matches saved before this stat was added to the database - re-save an older match "
-                    "in the combined report app to backfill it. Total Touches/thirds/Attacking Box are "
-                    "unaffected and cover every match with saved touch data."
-                )
-            if totals_category == "Team Style":
-                st.caption(
-                    "Field Tilt/PPDA/Passes per Sequence/Def Line Height are plain averages across "
-                    "saved matches (not summed). 10+ Pass Sequences shows both a season total and "
-                    "a per-game average. Deep Completions, Total Number of Sprints and Line Breaking "
-                    "Passes are season totals (summed). Toggle 'Against' to see the same stats from "
-                    "the opponent's perspective."
-                )
+            # ------ build the DataFrame for the selected category ------
+            _ts_df = pd.DataFrame()
+            _ts_empty_msg = None
+
+            if totals_category == "Shots":
+                shot_for_df, shot_against_df = hdb.fetch_season_shot_totals(
+                    db, competition=selected_league, season=selected_season)
+                if shot_for_df.empty and shot_against_df.empty:
+                    _ts_empty_msg = "No shots saved yet - publish at least one match with 'Save to Database' first."
+                else:
+                    def _shot_side_totals(df, suffix):
+                        out_cols = ["Team", f"Shots {suffix}", f"Goals {suffix}", f"xG {suffix}",
+                                    f"xG per Shot {suffix}"]
+                        if df.empty:
+                            return pd.DataFrame(columns=out_cols)
+                        agg = df.groupby("Team")[["Shots", "Goals", "Total xG"]].sum().reset_index()
+                        agg = agg.rename(columns={"Shots": f"Shots {suffix}", "Goals": f"Goals {suffix}",
+                                                   "Total xG": f"xG {suffix}"})
+                        agg[f"xG {suffix}"] = agg[f"xG {suffix}"].round(2)
+                        shots_col = agg[f"Shots {suffix}"]
+                        safe_denominator = shots_col.where(shots_col != 0, 1)
+                        agg[f"xG per Shot {suffix}"] = (
+                            (agg[f"xG {suffix}"] / safe_denominator).where(shots_col != 0, 0.0).round(2)
+                        )
+                        return agg[out_cols]
+
+                    if ts_mode == "For":
+                        _ts_df = _shot_side_totals(shot_for_df, "For")
+                        if not shot_against_df.empty:
+                            _ts_df = _ts_df.merge(
+                                _shot_side_totals(shot_against_df, "Against"), on="Team", how="outer"
+                            ).fillna(0)
+                    else:
+                        _ts_df = _shot_side_totals(shot_against_df, "Against")
+                        if not shot_for_df.empty:
+                            _ts_df = _ts_df.merge(
+                                _shot_side_totals(shot_for_df, "For"), on="Team", how="outer"
+                            ).fillna(0)
+                    for c in _ts_df.columns:
+                        if c != "Team":
+                            _ts_df[c] = _ts_df[c].astype(float if "xG" in c else int)
+            elif totals_category == "Passing":
+                if ts_mode == "For":
+                    _ts_df = hdb.fetch_season_passing_totals(
+                        db, competition=selected_league, season=selected_season)
+                else:
+                    _ts_df = hdb.fetch_season_passing_against_totals(
+                        db, competition=selected_league, season=selected_season)
+                if _ts_df.empty:
+                    _ts_empty_msg = "No passing stats saved yet - publish at least one match with 'Save to Database' first."
+            elif totals_category == "Touches":
+                if ts_mode == "For":
+                    _ts_df = hdb.fetch_season_touches_totals(
+                        db, competition=selected_league, season=selected_season)
+                else:
+                    _ts_df = hdb.fetch_season_touches_against_totals(
+                        db, competition=selected_league, season=selected_season)
+                if _ts_df.empty:
+                    _ts_empty_msg = (
+                        "No touch data saved yet. This needs matches saved AFTER the touches table was "
+                        "added - re-run 'Save to Database' on your matches in the combined report app to "
+                        "backfill it."
+                    )
+            elif totals_category == "Defensive Actions":
+                _ts_df = hdb.fetch_season_defensive_totals(
+                    db, competition=selected_league, season=selected_season)
+                if _ts_df.empty:
+                    _ts_empty_msg = (
+                        "No defensive stats saved yet - publish at least one match with 'Save to Database' "
+                        "first."
+                    )
+            elif totals_category == "Defensive Action Location":
+                _ts_df = hdb.fetch_season_defensive_location_totals(
+                    db, competition=selected_league, season=selected_season)
+                if _ts_df.empty:
+                    _ts_empty_msg = (
+                        "No defensive action location data saved yet. This namespace was added partway "
+                        "through this project - re-run 'Save to Database' on your matches in the combined "
+                        "report app to backfill it."
+                    )
+            elif totals_category == "Team Style":
+                if ts_mode == "For":
+                    _ts_df = hdb.fetch_season_team_style_totals(
+                        db, competition=selected_league, season=selected_season)
+                else:
+                    _ts_df = hdb.fetch_season_team_style_against_totals(
+                        db, competition=selected_league, season=selected_season)
+                if _ts_df.empty:
+                    _ts_empty_msg = (
+                        "No Team Style stats saved yet - publish at least one match with 'Save to Database' "
+                        "first."
+                    )
+
+            if _ts_empty_msg:
+                st.info(_ts_empty_msg)
+            elif not _ts_df.empty:
+                # Sort controls — populated from the actual columns
+                sortable_cols = [c for c in _ts_df.columns if c != "Team"]
+                with _sort_col:
+                    sort_by = st.selectbox("Sort by", sortable_cols, index=0,
+                                           key="team_stats_sort_col")
+                with _dir_col:
+                    sort_dir = st.radio("Direction", ["High to Low", "Low to High"],
+                                        horizontal=True, key="team_stats_sort_dir")
+                _ts_df["Team"] = _ts_df["Team"].map(_display_team_name)
+                _sorted_df = _render_sticky_col_table(
+                    _ts_df, sort_col=sort_by,
+                    sort_asc=(sort_dir == "Low to High"))
+                if _sorted_df is not None and not _sorted_df.empty:
+                    _csv = _sorted_df.to_csv(index=False).encode("utf-8")
+                    st.download_button("⬇ Download CSV", _csv,
+                                       file_name=f"team_stats_{totals_category.lower().replace(' ', '_')}.csv",
+                                       mime="text/csv", key="team_stats_csv_dl")
+                if totals_category == "Touches":
+                    st.caption(
+                        "Progressive Carries, Carries into Final Third/Box, and Passes Received show 0 for "
+                        "matches saved before this stat was added to the database - re-save an older match "
+                        "in the combined report app to backfill it. Total Touches/thirds/Attacking Box are "
+                        "unaffected and cover every match with saved touch data."
+                    )
+                if totals_category == "Team Style":
+                    st.caption(
+                        "Field Tilt/PPDA/Passes per Sequence/Def Line Height are plain averages across "
+                        "saved matches (not summed). 10+ Pass Sequences shows both a season total and "
+                        "a per-game average. Deep Completions, Total Number of Sprints and Line Breaking "
+                        "Passes are season totals (summed). Toggle 'Against' to see the same stats from "
+                        "the opponent's perspective."
+                    )
+
+        # ── Form Table: the league table for any date range in this season ──
+        with _lo_form:
+            _lo_matches = hdb.fetch_matches(db)
+            if selected_league is not None and not _lo_matches.empty:
+                _lo_matches = _lo_matches[_lo_matches["competition"] == selected_league]
+            if selected_season is not None and not _lo_matches.empty:
+                _lo_matches = _lo_matches[_lo_matches["match_date"].apply(hdb._season_label) == selected_season]
+            if _lo_matches.empty:
+                st.info("No matches saved yet for this league/season.")
+            else:
+                _days = pd.to_datetime(_lo_matches["match_date"].astype(str).str[:10], errors="coerce").dropna()
+                _first, _last = _days.min().date(), _days.max().date()
+                # Default window: the last 6 weeks of saved matches (a typical
+                # form period), clamped to the season.
+                _default_start = max(_first, _last - datetime.timedelta(weeks=6))
+                _fd1, _fd2, _fd_spacer = st.columns([1, 1, 2])
+                with _fd1:
+                    form_start = st.date_input("Start date", value=_default_start,
+                                               min_value=_first, max_value=_last,
+                                               key=f"form_start_{selected_league}_{selected_season}")
+                with _fd2:
+                    form_end = st.date_input("End date", value=_last,
+                                             min_value=_first, max_value=_last,
+                                             key=f"form_end_{selected_league}_{selected_season}")
+                if form_start > form_end:
+                    st.error("Start date is after the end date.")
+                else:
+                    form_table = hdb.fetch_league_table(db, competition=selected_league,
+                                                        season=selected_season,
+                                                        start_date=form_start, end_date=form_end)
+                    if form_table.empty:
+                        st.info("No completed matches in that date range.")
+                    else:
+                        st.subheader(f"Form Table: {form_start:%d %b %Y} to {form_end:%d %b %Y}")
+                        _render_data_table_html(form_table, link_columns=("Team",), sort_key="form_table")
 
     elif _active_tab == "fixtures":
         fixtures = hdb.fetch_fixtures(db)
@@ -5170,20 +5253,6 @@ else:
                         st.dataframe(against_totals, use_container_width=False, hide_index=True,
                                      height=_no_scroll_height(against_totals))
 
-    elif _active_tab == "season_passmap":
-        _render_season_pass_map(db, mode="passer")
-
-    elif _active_tab == "season_passrecv":
-        _render_season_pass_map(db, mode="receiver")
-
     elif _active_tab == "season_touchmap":
         _render_season_touchmap(db)
 
-    elif _active_tab == "season_carrymap":
-        _render_season_carry_map(db)
-
-    elif _active_tab == "pass_pairs":
-        _render_pairs_tab(db, mode="pass")
-
-    elif _active_tab == "shot_pairs":
-        _render_pairs_tab(db, mode="shot")

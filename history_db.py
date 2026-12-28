@@ -1873,7 +1873,7 @@ def fetch_shot_creating_actions(db: DB, match_id, minute_min=None, minute_max=No
 
 
 def fetch_team_shot_pairs(db: DB, team, match_id=None, competition=None,
-                           minute_min=None, minute_max=None) -> pd.DataFrame:
+                           minute_min=None, minute_max=None, match_ids=None) -> pd.DataFrame:
     """
     Shot Pairs tab: every distinct shot_taker -> passer combination for one
     team, either for a single match or summed across every one of that
@@ -1901,6 +1901,9 @@ def fetch_team_shot_pairs(db: DB, team, match_id=None, competition=None,
     if match_id is None and competition is not None:
         keep_ids = _match_ids_for_competition(db, competition)
         shots = shots[shots["match_id"].astype(str).isin(keep_ids)]
+    # match_ids: optional extra scope (e.g. one season, from the Team Page).
+    if match_id is None and match_ids is not None:
+        shots = shots[shots["match_id"].astype(str).isin({str(m) for m in match_ids})]
     if shots.empty:
         return pd.DataFrame(columns=cols)
     records = []
@@ -2176,7 +2179,7 @@ def fetch_carries(db: DB, match_id=None, player=None, team=None,
 
 
 def fetch_team_passing_pairs(db: DB, team, match_id=None, competition=None,
-                              minute_min=None, minute_max=None) -> pd.DataFrame:
+                              minute_min=None, minute_max=None, match_ids=None) -> pd.DataFrame:
     """
     Passing Pairs tab: every distinct passer -> receiver combination
     (completed passes only) for one team, either for a single match
@@ -2205,6 +2208,9 @@ def fetch_team_passing_pairs(db: DB, team, match_id=None, competition=None,
     if match_id is None and competition is not None:
         keep_ids = _match_ids_for_competition(db, competition)
         passes = passes[passes["match_id"].astype(str).isin(keep_ids)]
+    # match_ids: optional extra scope (e.g. one season, from the Team Page).
+    if match_id is None and match_ids is not None:
+        passes = passes[passes["match_id"].astype(str).isin({str(m) for m in match_ids})]
     passes = passes.dropna(subset=["receiver"])
     if passes.empty:
         return pd.DataFrame(columns=cols)
@@ -2252,7 +2258,8 @@ def fetch_touches(db: DB, match_id=None, player=None, team=None,
 # ============================================================
 # Season-cumulative TEAM totals (dashboard_app.py's default "Team Totals" tab)
 # ============================================================
-def fetch_league_table(db: DB, competition=None, season=None) -> pd.DataFrame:
+def fetch_league_table(db: DB, competition=None, season=None,
+                       start_date=None, end_date=None) -> pd.DataFrame:
     """
     Season standings: one row per team, with the standard league table
     columns (Played, W, D, L, GF, GA, GD, Points) plus this project's own
@@ -2297,6 +2304,17 @@ def fetch_league_table(db: DB, competition=None, season=None) -> pd.DataFrame:
             return pd.DataFrame(columns=cols)
     if season is not None:
         matches = matches[matches["match_date"].apply(_season_label) == season]
+        if matches.empty:
+            return pd.DataFrame(columns=cols)
+    # start_date/end_date: optional inclusive date range (date objects or
+    # 'YYYY-MM-DD' strings) - the League Overview's Form Table.
+    if start_date is not None or end_date is not None:
+        day = matches["match_date"].astype(str).str[:10]
+        if start_date is not None:
+            matches = matches[day >= str(start_date)[:10]]
+            day = day[matches.index]
+        if end_date is not None:
+            matches = matches[day <= str(end_date)[:10]]
         if matches.empty:
             return pd.DataFrame(columns=cols)
 
