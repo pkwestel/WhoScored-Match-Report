@@ -748,6 +748,9 @@ _SHOT_MAP_SET_PIECE_SITUATIONS = {
 
 # Shared marker transparency
 _SHOT_ALPHA = 0.70
+# Marker area multiplier for every shot square/triangle (1.25 = 25% more
+# area, ~12% wider). Tweak here to resize all shot maps at once.
+_SHOT_SIZE_SCALE = 1.25
 
 
 def _draw_half_pitch(ax):
@@ -937,7 +940,7 @@ def _plot_shots_on_ax(ax, shots_df, half, width, flip_x=False):
         plot_y = max(0, min(width, plot_y))
 
         # Size from xG (min 60, max 450 marker area)
-        size = max(60, min(450, xg * 550 + 40))
+        size = max(60, min(450, xg * 550 + 40)) * _SHOT_SIZE_SCALE
 
         # Color from outcome
         outcome = shot.get("outcome", "")
@@ -1126,7 +1129,7 @@ def plot_match_shot_map(home_shots, away_shots, home_name, away_name,
             plot_x = max(0, min(length, plot_x))
             plot_y = max(0, min(width, plot_y))
 
-            size = max(60, min(450, xg_val * 550 + 40))
+            size = max(60, min(450, xg_val * 550 + 40)) * _SHOT_SIZE_SCALE
             _, color = _shot_outcome_color(shot.get("outcome", ""))
             situation = shot.get("situation", "")
             is_sp = situation in _SHOT_MAP_SET_PIECE_SITUATIONS
