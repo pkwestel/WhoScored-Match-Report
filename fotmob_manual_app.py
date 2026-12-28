@@ -268,8 +268,8 @@ with tab_add:
     if filled > len(ready):
         st.caption(f"{filled - len(ready)} match(es) above still need fixing before they can be saved.")
     dcol1, dcol2 = st.columns(2)
-    add_dmin = dcol1.number_input("Min seconds between matches", 0, 600, 20, key="add_dmin")
-    add_dmax = dcol2.number_input("Max seconds between matches", 0, 600, 45, key="add_dmax")
+    add_dmin = dcol1.number_input("Min seconds between matches", 0, 600, 3, key="add_dmin")
+    add_dmax = dcol2.number_input("Max seconds between matches", 0, 600, 25, key="add_dmax")
 
     if st.button(f"Save {len(ready)} match{'es' if len(ready) != 1 else ''} to database",
                  type="primary", disabled=not ready):
@@ -330,8 +330,8 @@ with tab_saved:
         chosen = edited.loc[edited["Re-run"], "Match number"].tolist()
 
         cmin, cmax = st.columns(2)
-        dmin = cmin.number_input("Min seconds between matches", 0, 600, 20, key="rerun_dmin")
-        dmax = cmax.number_input("Max seconds between matches", 0, 600, 45, key="rerun_dmax")
+        dmin = cmin.number_input("Min seconds between matches", 0, 600, 3, key="rerun_dmin")
+        dmax = cmax.number_input("Max seconds between matches", 0, 600, 25, key="rerun_dmax")
 
         if st.button(f"Re-run {len(chosen)} selected", type="primary", disabled=not chosen):
             ss.rerun_downloads = []
