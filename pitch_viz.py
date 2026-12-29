@@ -1044,11 +1044,21 @@ def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
     # Stat line — ABOVE the pitch, below title block
     if stat_items:
         stats_y = 1.0 - (top_pad_in + stat_line_in * 0.5) / fig_h
-        n_stats = len(stat_items)
-        for i, (text, color) in enumerate(stat_items):
-            x = (i + 0.5) / n_stats
-            fig.text(x, stats_y, text, color=color, fontsize=11.5, fontweight="bold",
-                      fontname=PASS_MAP_FONT, ha="center", va="center")
+        # One centered line with a fixed small gap between items (instead of
+        # spreading them evenly across the full width): measure each item,
+        # then lay them out left to right from a centered start.
+        gap_in = 0.28
+        texts = [fig.text(0, stats_y, text, color=color, fontsize=11.5, fontweight="bold",
+                          fontname=PASS_MAP_FONT, ha="left", va="center")
+                 for text, color in stat_items]
+        renderer = fig.canvas.get_renderer()
+        fig_w_px = fig.get_figwidth() * fig.dpi
+        widths = [t.get_window_extent(renderer=renderer).width / fig_w_px for t in texts]
+        gap = gap_in / fig.get_figwidth()
+        x = 0.5 - (sum(widths) + gap * (len(texts) - 1)) / 2
+        for t, w in zip(texts, widths):
+            t.set_x(x)
+            x += w + gap
 
     # Legend — at the bottom
     _draw_shot_legend(fig, ax, fig_h)

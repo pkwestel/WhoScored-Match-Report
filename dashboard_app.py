@@ -3745,9 +3745,10 @@ def _render_team_page(db, team, season=None):
 
                     _tm_stat_items = [
                         (f"{n_shots} Shots", TITLE_COLOR),
+                        (f"{on_target} On Target", TITLE_COLOR),
                         (f"{n_goals} Goals", "#2e7d32"),
                         (f"{total_xg:.2f} xG", TITLE_COLOR),
-                        (f"{on_target} On Target", TITLE_COLOR),
+                        (f"{(total_xg / n_shots if n_shots else 0):.2f} xG per Shot", TITLE_COLOR),
                     ]
 
                     _tm_title = _display_team_name(team)
@@ -4271,9 +4272,10 @@ def _render_player_page(db, player, team):
 
                 sm_stat_items = [
                     (f"{n_shots} Shots", TITLE_COLOR),
+                    (f"{on_target} On Target", TITLE_COLOR),
                     (f"{n_goals} Goals", "#2e7d32"),
                     (f"{total_xg:.2f} xG", TITLE_COLOR),
-                    (f"{on_target} On Target", TITLE_COLOR),
+                    (f"{(total_xg / n_shots if n_shots else 0):.2f} xG per Shot", TITLE_COLOR),
                 ]
 
                 sm_subtitle = _pp_shot_season if _pp_shot_season != "All Seasons" else "All Seasons"
