@@ -251,6 +251,10 @@ FOREST_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "not
 LIVERPOOL_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "liverpool_crest.png")
 SPURS_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tottenham_crest.png")
 SUNDERLAND_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sunderland_crest.png")
+WEST_HAM_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "west_ham_crest.png")
+LEICESTER_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "leicester_crest.png")
+SOUTHAMPTON_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "southampton_crest.png")
+WOLVES_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wolves_crest.png")
 _CLUB_CRESTS = [
     (r"\bman(chester)? (utd|united)\b", MANU_LOGO_PATH),
     (r"\bhull\b", HULL_LOGO_PATH),
@@ -273,6 +277,10 @@ _CLUB_CRESTS = [
     (r"\bliverpool\b", LIVERPOOL_LOGO_PATH),
     (r"\btottenham\b|\bspurs\b", SPURS_LOGO_PATH),
     (r"\bsunderland\b", SUNDERLAND_LOGO_PATH),
+    (r"\bwest ham\b", WEST_HAM_LOGO_PATH),
+    (r"\bleicester\b", LEICESTER_LOGO_PATH),
+    (r"\bsouthampton\b", SOUTHAMPTON_LOGO_PATH),
+    (r"\bwolves\b|\bwolverhampton\b", WOLVES_LOGO_PATH),
 ]
 
 
