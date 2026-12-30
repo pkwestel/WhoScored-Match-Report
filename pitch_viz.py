@@ -302,6 +302,23 @@ def _draw_club_crest(fig, fig_w, fig_h, team_name):
         _draw_corner_logo(fig, fig_w, fig_h, _load_logo(path), side="right")
 
 
+def _draw_crest_in_box(fig, fig_w, fig_h, path, cx_in, cy_from_top_in, box_in):
+    """Draw a crest fitted inside a box_in x box_in square centred at
+    (cx_in from the left, cy_from_top_in from the top), keeping its aspect
+    ratio. No-op when path is None or the image can't be read."""
+    if not path:
+        return
+    img = _load_logo(path)
+    if img is None:
+        return
+    aspect = img.shape[1] / img.shape[0]  # width / height
+    w_in, h_in = (box_in, box_in / aspect) if aspect >= 1 else (box_in * aspect, box_in)
+    ax = fig.add_axes([(cx_in - w_in / 2) / fig_w, 1 - (cy_from_top_in + h_in / 2) / fig_h,
+                       w_in / fig_w, h_in / fig_h])
+    ax.imshow(img)
+    ax.axis("off")
+
+
 def _is_man_utd(team_name):
     """True when team_name is some spelling of Manchester United - see
     _MANU_MARKERS above. False (never crashes) for None/empty."""
@@ -1243,15 +1260,28 @@ def plot_match_shot_map(home_shots, away_shots, home_name, away_name,
     fig.add_artist(ab)
 
     # Line 2: "Shot Map"
-    fig.text(0.5, 1 - _TITLE_LINE2_Y_IN / fig_h, "Shot Map",
-             color=TITLE_COLOR, fontsize=15, fontweight="bold",
-             fontname=PASS_MAP_FONT, ha="center", va="center")
+    _center_texts = [fig.text(0.5, 1 - _TITLE_LINE2_Y_IN / fig_h, "Shot Map",
+                              color=TITLE_COLOR, fontsize=15, fontweight="bold",
+                              fontname=PASS_MAP_FONT, ha="center", va="center")]
 
     # Line 3: "(Competition)"
     if competition:
-        fig.text(0.5, 1 - _TITLE_LINE3_Y_IN / fig_h, f"({competition})",
-                 color=TITLE_COLOR, fontsize=11, fontweight="normal",
-                 fontname=PASS_MAP_FONT, ha="center", va="center")
+        _center_texts.append(fig.text(0.5, 1 - _TITLE_LINE3_Y_IN / fig_h, f"({competition})",
+                                      color=TITLE_COLOR, fontsize=11, fontweight="normal",
+                                      fontname=PASS_MAP_FONT, ha="center", va="center"))
+
+    # Club crests flanking "Shot Map / (Competition)": home on the left, away
+    # on the right, each fitted into the same square box so they read as the
+    # same size, and both the same distance from the centre text. A club
+    # without a crest just leaves its side blank.
+    _renderer = fig.canvas.get_renderer()
+    _half_text_in = max(t.get_window_extent(renderer=_renderer).width for t in _center_texts) / fig.dpi / 2
+    _box_in = 0.58
+    _gap_in = 0.35
+    _cy_in = (_TITLE_LINE2_Y_IN + (_TITLE_LINE3_Y_IN if competition else _TITLE_LINE2_Y_IN)) / 2
+    for _team, _sign in ((home_name, -1), (away_name, +1)):
+        _cx_in = fig_w / 2 + _sign * (_half_text_in + _gap_in + _box_in / 2)
+        _draw_crest_in_box(fig, fig_w, fig_h, _crest_path_for(_team), _cx_in, _cy_in, _box_in)
 
     # Date (top-right, same style as other maps)
     if match_date:
