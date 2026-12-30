@@ -235,12 +235,14 @@ HULL_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hull_
 CHELSEA_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chelsea_crest.png")
 VILLA_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "aston_villa_crest.png")
 ARSENAL_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "arsenal_crest.png")
+BRIGHTON_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "brighton_crest.png")
 _CLUB_CRESTS = [
     (r"\bman(chester)? (utd|united)\b", MANU_LOGO_PATH),
     (r"\bhull\b", HULL_LOGO_PATH),
     (r"\bchelsea\b", CHELSEA_LOGO_PATH),
     (r"\b(aston )?villa\b", VILLA_LOGO_PATH),  # \b: not Villarreal
     (r"\barsenal\b", ARSENAL_LOGO_PATH),
+    (r"\bbrighton\b", BRIGHTON_LOGO_PATH),
 ]
 
 
