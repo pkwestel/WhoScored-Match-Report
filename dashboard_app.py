@@ -48,6 +48,8 @@ where both are visible at once.
 
 import html
 import datetime
+import functools
+import base64
 import io
 import os
 import re
@@ -58,6 +60,7 @@ import pandas as pd
 import streamlit as st
 
 import history_db as hdb
+import pitch_viz
 from pitch_viz import (plot_pass_map, plot_carry_map, plot_touch_map, plot_shot_map,
                        plot_match_shot_map,
                        PASS_CATEGORY_COLORS, CARRY_CATEGORY_COLORS, TITLE_COLOR,
@@ -3020,6 +3023,31 @@ def _render_back_to_fixtures_row():
         return st.button("← Back to Fixtures")
 
 
+# Club crests either side of the match report's Competition/Date/Referee
+# block - same square box for every crest so they read as the same size,
+# and the same gap on both sides. A club without a crest gets an empty box
+# of the same size, so the centre block stays exactly centred.
+_CREST_BOX_PX = 72
+_CREST_GAP_PX = 36
+
+
+@functools.lru_cache(maxsize=64)
+def _crest_data_uri(path, _mtime):
+    with open(path, "rb") as f:
+        return "data:image/png;base64," + base64.b64encode(f.read()).decode("ascii")
+
+
+def _crest_box_html(team_name):
+    path = pitch_viz._crest_path_for(team_name)
+    img = ""
+    if path and os.path.exists(path):
+        uri = _crest_data_uri(path, os.path.getmtime(path))
+        img = (f'<img src="{uri}" alt="" style="max-width:100%; max-height:100%; '
+               f'object-fit:contain;">')
+    return (f'<div style="width:{_CREST_BOX_PX}px; height:{_CREST_BOX_PX}px; flex:none; '
+            f'display:flex; align-items:center; justify-content:center;">{img}</div>')
+
+
 def _render_match_detail(db, match_id):
     """
     The 'full uploaded match report' a Fixtures row's link opens - every
@@ -3070,7 +3098,8 @@ def _render_match_detail(db, match_id):
     date_line = date_part or "-"
     if kickoff_part:
         date_line += f" ({kickoff_part})"
-    referee_line = f"Referee: {row['Referee']}" if row["Referee"] else "Referee: -"
+    referee_line = (f"Referee: {row['Referee']}" if pd.notna(row["Referee"]) and row["Referee"]
+                    else "Referee: -")
 
     # home_team_name/away_team_name linkified back to their Team Page (see
     # _linkify_team_cell()) per request that every team name on the match
@@ -3101,9 +3130,21 @@ def _render_match_detail(db, match_id):
             </tr>
         </table>
         <div style="height:0.9em;"></div>
-        <div style="font-weight:normal;">{competition_line}</div>
-        <div style="font-weight:normal;">{date_line}</div>
-        <div style="font-weight:normal;">{referee_line}</div>
+        <div style="display:flex; justify-content:center; align-items:center; gap:{_CREST_GAP_PX}px;">
+            {_crest_box_html(home_team_name)}
+            <div style="font-weight:normal; white-space:nowrap;">
+                <div>{competition_line}</div>
+                <!-- The competition (Matchweek) line alone sets this block's
+                     width, so both crests sit the same distance from IT;
+                     the date/referee lines are centred on it and may
+                     overflow either side without moving the crests. -->
+                <div style="width:0; min-width:100%; display:flex; flex-direction:column; align-items:center;">
+                    <div>{date_line}</div>
+                    <div>{referee_line}</div>
+                </div>
+            </div>
+            {_crest_box_html(away_team_name)}
+        </div>
     </div>
     """, unsafe_allow_html=True)
 
