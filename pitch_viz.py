@@ -39,6 +39,7 @@ requirements.txt one missing package at a time.
 """
 
 import os
+import re
 
 import numpy as np
 import matplotlib.pyplot as plt
@@ -223,6 +224,36 @@ def _load_logo(path):
 # _RED_CLUB_MARKERS since that list is about a broader "red clubs" color
 # choice, not specifically Man Utd.
 _MANU_MARKERS = ["man utd", "man united", "manchester united"]
+
+
+# Top-right club crests, drawn when the chart's team matches. Same rule as
+# the Man Utd crest: only for that club's own players / team maps. Add a
+# club by dropping its crest PNG next to this file and adding a row here.
+# Patterns are matched against the lowercased team name; \b keeps "hull"
+# from matching e.g. "Solihull".
+HULL_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hull_city_crest.png")
+_CLUB_CRESTS = [
+    (r"\bman(chester)? (utd|united)\b", MANU_LOGO_PATH),
+    (r"\bhull\b", HULL_LOGO_PATH),
+]
+
+
+def _crest_path_for(team_name):
+    """Crest image path for team_name's club, or None if we don't have one."""
+    if not team_name:
+        return None
+    name = team_name.strip().lower()
+    for pattern, path in _CLUB_CRESTS:
+        if re.search(pattern, name):
+            return path
+    return None
+
+
+def _draw_club_crest(fig, fig_w, fig_h, team_name):
+    """Top-right crest for team_name's club (Man Utd, Hull City), if any."""
+    path = _crest_path_for(team_name)
+    if path:
+        _draw_corner_logo(fig, fig_w, fig_h, _load_logo(path), side="right")
 
 
 def _is_man_utd(team_name):
@@ -516,8 +547,7 @@ def plot_pass_map(passes_df, player_name, player_team, home_name, away_name, sta
     # (only when this chart's own player is on Man Utd - see _is_man_utd()),
     # both at the same fixed size (see _draw_corner_logo()/LOGO_H_IN).
     _draw_corner_logo(fig, fig_w, fig_h, _load_logo(LOGO_PATH), side="left")
-    if _is_man_utd(player_team):
-        _draw_corner_logo(fig, fig_w, fig_h, _load_logo(MANU_LOGO_PATH), side="right")
+    _draw_club_crest(fig, fig_w, fig_h, player_team)
 
     for category in PASS_CATEGORY_DRAW_ORDER:
         cat_passes = passes_df[passes_df["category"] == category]
@@ -590,8 +620,7 @@ def plot_carry_map(carries_df, player_name, player_team, home_name, away_name, s
     draw_pitch(ax)
 
     _draw_corner_logo(fig, fig_w, fig_h, _load_logo(LOGO_PATH), side="left")
-    if _is_man_utd(player_team):
-        _draw_corner_logo(fig, fig_w, fig_h, _load_logo(MANU_LOGO_PATH), side="right")
+    _draw_club_crest(fig, fig_w, fig_h, player_team)
 
     for category in CARRY_CATEGORY_DRAW_ORDER:
         cat_carries = carries_df[carries_df["category"] == category]
@@ -678,8 +707,7 @@ def plot_touch_map(touches_df, player_name, player_team=None, home_name=None, aw
     draw_pitch(ax)
 
     _draw_corner_logo(fig, fig_w, fig_h, _load_logo(LOGO_PATH), side="left")
-    if _is_man_utd(player_team):
-        _draw_corner_logo(fig, fig_w, fig_h, _load_logo(MANU_LOGO_PATH), side="right")
+    _draw_club_crest(fig, fig_w, fig_h, player_team)
 
     xs = _to_m_y(touches_df["y"].to_numpy(dtype=float))
     ys = _to_m_x(touches_df["x"].to_numpy(dtype=float))
@@ -1030,8 +1058,7 @@ def plot_shot_map(shots_df, title, subtitle=None, stat_items=None,
 
     # Logos
     _draw_corner_logo(fig, fig_w, fig_h, _load_logo(LOGO_PATH), side="left")
-    if _is_man_utd(team_name):
-        _draw_corner_logo(fig, fig_w, fig_h, _load_logo(MANU_LOGO_PATH), side="right")
+    _draw_club_crest(fig, fig_w, fig_h, team_name)
 
     # Plot shots
     _plot_shots_on_ax(ax, shots_df, half, width)
