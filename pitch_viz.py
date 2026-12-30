@@ -246,6 +246,7 @@ EVERTON_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ev
 FULHAM_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fulham_crest.png")
 LEEDS_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "leeds_crest.png")
 NEWCASTLE_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "newcastle_crest.png")
+MAN_CITY_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "man_city_crest.png")
 _CLUB_CRESTS = [
     (r"\bman(chester)? (utd|united)\b", MANU_LOGO_PATH),
     (r"\bhull\b", HULL_LOGO_PATH),
@@ -263,6 +264,7 @@ _CLUB_CRESTS = [
     (r"\bfulham\b", FULHAM_LOGO_PATH),
     (r"\bleeds\b", LEEDS_LOGO_PATH),
     (r"\bnewcastle\b", NEWCASTLE_LOGO_PATH),
+    (r"\bman(chester)? city\b", MAN_CITY_LOGO_PATH),
 ]
 
 
