@@ -232,9 +232,11 @@ _MANU_MARKERS = ["man utd", "man united", "manchester united"]
 # Patterns are matched against the lowercased team name; \b keeps "hull"
 # from matching e.g. "Solihull".
 HULL_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hull_city_crest.png")
+CHELSEA_LOGO_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chelsea_crest.png")
 _CLUB_CRESTS = [
     (r"\bman(chester)? (utd|united)\b", MANU_LOGO_PATH),
     (r"\bhull\b", HULL_LOGO_PATH),
+    (r"\bchelsea\b", CHELSEA_LOGO_PATH),
 ]
 
 
@@ -250,7 +252,7 @@ def _crest_path_for(team_name):
 
 
 def _draw_club_crest(fig, fig_w, fig_h, team_name):
-    """Top-right crest for team_name's club (Man Utd, Hull City), if any."""
+    """Top-right crest for team_name's club (see _CLUB_CRESTS), if any."""
     path = _crest_path_for(team_name)
     if path:
         _draw_corner_logo(fig, fig_w, fig_h, _load_logo(path), side="right")
