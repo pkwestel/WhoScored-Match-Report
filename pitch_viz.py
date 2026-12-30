@@ -1276,9 +1276,11 @@ def plot_match_shot_map(home_shots, away_shots, home_name, away_name,
     # without a crest just leaves its side blank.
     _renderer = fig.canvas.get_renderer()
     _half_text_in = max(t.get_window_extent(renderer=_renderer).width for t in _center_texts) / fig.dpi / 2
-    _box_in = 0.58
+    _box_in = 0.50
     _gap_in = 0.35
-    _cy_in = (_TITLE_LINE2_Y_IN + (_TITLE_LINE3_Y_IN if competition else _TITLE_LINE2_Y_IN)) / 2
+    # Nudged below the "Shot Map / (Competition)" midpoint so the crest's top
+    # clears the "Home vs Away" title line above it.
+    _cy_in = (_TITLE_LINE2_Y_IN + (_TITLE_LINE3_Y_IN if competition else _TITLE_LINE2_Y_IN)) / 2 + 0.16
     for _team, _sign in ((home_name, -1), (away_name, +1)):
         _cx_in = fig_w / 2 + _sign * (_half_text_in + _gap_in + _box_in / 2)
         _draw_crest_in_box(fig, fig_w, fig_h, _crest_path_for(_team), _cx_in, _cy_in, _box_in)
